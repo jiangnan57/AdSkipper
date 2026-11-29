@@ -143,6 +143,22 @@ class KeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * 用户从「最近任务」把秒跳划掉。
+     *
+     * 这个回调能执行，说明进程还没被真正杀掉（系统先通知再收尸）。
+     * 排一个 1.5 秒后的闹钟，把保活服务拉回来——比等 START_STICKY 的
+     * 指数退避快得多，无障碍被系统重新绑定的那段空白也就短得多。
+     * 用户自己关掉总开关时不排，否则就成了「关不掉的常驻」。
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Prefs.masterEnabled) {
+            SkipLog.add("从最近任务移除，1.5 秒后尝试自动恢复")
+            RestartReceiver.schedule(this, 1500L)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(checker)
         super.onDestroy()

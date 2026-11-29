@@ -1,131 +1,84 @@
 # 秒跳规则库
 
-App 里「规则管理 → 获取最新规则」拉的就是这个目录下的 `rules.json`。
+App 里「规则管理 → 获取最新规则」拉的就是本目录的 `rules.json`。
+
+**规则内容来自上游 GKD 订阅**（[Lin-arm/GKD_subscription](https://github.com/Lin-arm/GKD_subscription)），
+不再自己维护一套。这里只做一件事：把上游的选择器规则转成秒跳引擎能吃的关键词。
 
 ```
 rules_server/
-  base.json       上游社区库原样快照，不手改
-  overrides.json  我自己维护的规则（包名可读），只改这个
-  rules.json      产物，构建脚本生成，不要手改
+  rules.json      产物，脚本生成，不要手改
+  overrides.json  自己补的少量规则（可选，见下）
 ```
 
-## 改一条规则
+## 为什么不再自己维护
+
+自己的库是「社区快照 + 手写 19 条」，覆盖就停在 19 个 App，而且快照来源已经
+停止维护。上游 GKD 订阅有 1000+ 个 App 的规则、每天在更新，把它转过来，
+覆盖面和维护成本都更好。
+
+底下的 `base.json`（社区快照）已经删除：它来自一个归档且**没有 LICENSE** 的仓库，
+原样再分发在著作权上站不住。现在 `rules.json` 里只有从 GKD 订阅派生的内容。
+
+## 更新规则
 
 ```bash
-# 1. 改 overrides.json 里的 apps
-# 2. 合成
-python tools/build_rules.py
-# 3. 提交 + 推送（App 才拉得到）
-git add rules_server && git commit -m "规则库：xxx" && git push
+python tools/import_gkd.py                      # 拉最新上游并生成
+python tools/import_gkd.py --src .tmp/gkd.json5 # 用本地文件（离线/调试）
+python tools/import_gkd.py --dry-run            # 只看统计，不写文件
+python tools/import_gkd.py --no-overrides       # 完全不合并自己的补丁
+git add rules_server && git commit -m "规则库：跟进上游 vNNN" && git push
 ```
 
-`build_rules.py` 会做这些事：
+脚本做的事：
 
-- 校验每条规则（`when`/`action` 不能为空、不能 when 和 action 完全相同、
-  开屏关键词不能为空、弹窗不超过 40 条……），不通过就不写文件
-- 内容变了才把 `version` +1；没变就保持原样，避免「点了更新却什么都没变」
-- 打印「自己维护 N 条 / 社区快照 N 条 / App 会显示 N 条」
+1. 解析上游 `dist/gkd.json5`（JSON5，用 `tools/json5.py` 手写解析，不 eval）
+2. **只取「开屏广告-*」组**。上游还有青少年模式、更新提示、权限提示等组，
+   一律不转——秒跳只做「跳过开屏广告」，多发一类能力就多一类误点和合规风险
+3. 从选择器里抽 `[text*="跳过"]`、`[text="跳过"]`、`[vid="iv_close"]` 这类属性，
+   翻成秒跳的关键词写法（`+开头` / `-结尾` / `=全等` / 无修饰=包含）
+4. 丢弃纯结构选择器（`WebView >2 View > Button`、`:has()`、索引表达式）——
+   秒跳引擎没有节点树选择器，硬凑只会误点
+5. 文字词必须带「跳过 / 关闭 / 广告 / skip / close / ad」语义，
+   否则会把「支持开发者」「第三方应用」这类推广弹窗当成开屏按钮
+6. 内容变了才把 `version` +1，没变就保持原样
 
-想让上游规则保持最新：
+典型结果：约 140 个应用、170 条关键词、20 KB。
 
-```bash
-python tools/build_rules.py --refresh
-```
+## overrides.json 是干什么的
 
-## 规则怎么写
+上游订阅缺几个热门 App 的开屏规则（微博、优酷、今日头条、唯品会、大众点评），
+它们的按钮是纯图标，上游用结构选择器写的，抽不成关键词。这几个在本文件里
+有手写规则，默认会并进产物；不想要就加 `--no-overrides`。
+
+格式和以前一样，只有 `apps[包名].splash.keywords` 会被读取：
 
 ```json
 {
   "apps": {
     "com.example.app": {
       "name": "示例应用",
-      "splash": {
-        "keywords": ["跳过", "关闭广告"],
-        "keywords_append": ["tv_skip", "skip_btn"]
-      },
-      "popups": [
-        { "when": ["检测到更新"], "action": ["以后再", "取消"], "cooldown": 8000 }
-      ]
+      "splash": { "keywords": ["跳过", "关闭广告", "tv_skip"] }
     }
   }
 }
 ```
 
-- `keywords` 覆盖默认开屏关键词，`keywords_append` 是追加
-- 弹窗的 `when` 是**出现什么字样**，`action` 是**点哪个**，按顺序试
-- 文字默认模糊匹配：`+开头` / `-结尾` / `=全等`，`&` 连接多个条件
-- `cooldown` 默认 8000 毫秒，范围 1500–60000
+- 文字默认包含匹配；`+开头` / `-结尾` / `=全等`，`&` 连接多个条件
+- 资源 id 直接写全名或片段（`com.x:id/skip` 或 `tv_skip`），按包含命中
 
-`when` 和 `action` 是同一个界面上的两段文字，写反了就会点到自己——
-构建脚本会把这种情况单独标出来。
+## 上游变了怎么办
 
-## 屏蔽某条社区规则
-
-不想删 `base.json`（下次 `--refresh` 又回来），
-把它的标识填进 `overrides.json` 的 `_disabled`：包名，或者 `base.json` 里的 hashCode 字符串。
-
-```json
-"_disabled": ["-1835777899", "com.example.noisy"]
-```
-
-## 把别人学会的规则收进来
-
-用户不用手写规则：在「规则管理 → 已学会」里点一条「复制」，拿到的是
+上游是 TypeScript 源文件构建出的单文件订阅，格式变了（比如 `groups` 改成
+`apps[].groups`）脚本会报错而不是静默产出空库。`--dry-run` 先看统计：
 
 ```
-com.taobao.taobao | 淘宝 | 会员特惠 | 以后再逛
-       包名        应用名   什么时候      点哪里
+开屏组 186 / 规则 329 / 抽到关键词 170 / 丢弃 159
+可用应用：134
 ```
 
-四段竖线分隔，直接对应 `apps[包名].popups[]` 的一项：
-
-```json
-"popups": [{ "when": ["会员特惠"], "action": ["以后再逛"] }]
-```
-
-粘进问卷、或者直接发过来，照着抄进 `overrides.json` 就行。
-`when` 必须是那个弹窗**独有的**文字（标题最合适）；`action` 是按钮上的原文。
-
-## 从问卷收规则（每次收一批）
-
-问卷：<https://wj.qq.com/s2/28867380/8kz9/>（标题「新规则入库」）
-
-用户在里面贴的是 App 里复制出来的那一行，一条一行，所以整批可以机器处理：
-
-```bash
-# 1. 腾讯问卷后台 → 数据 → 导出（xlsx 或 csv 都行，第一个工作表）
-# 2. 先空跑看一眼，不写文件
-python tools/from_survey.py ~/Downloads/新规则入库.xlsx --dry-run
-
-# 3. 确认没问题再落盘（冲突项一律跳过、不逐条问）
-python tools/from_survey.py ~/Downloads/新规则入库.xlsx --yes
-
-# 4. 合成 + 发版
-python tools/build_rules.py && git commit -am "规则库：收 N 条问卷" && git push
-```
-
-推完在 App「规则管理 → 获取最新规则」，用户那边一拉就生效。
-
-脚本会把整张表扫一遍找这种行，不管它落在第几列：
-
-```
-com.taobao.taobao | 淘宝 | 会员特惠 | 以后再逛     ← 四段
-com.xingin.xhs | 打开通知 | 以后再说              ← 三段也行
-```
-
-**自动规整**：全角 `｜`、两端空白、`「」《》“”` 引号。
-
-**直接拒收**（打印原因，不猜）：
-
-- 包名不像包名（`com.foo.bar` 这种才算）
-- `when` 或 `action` 空着
-- 两边一模一样（写了会点到自己）
-- 文案里有 `&`（引擎当「且」，没有转义）、开头是 `+ - =`（引擎当修饰符）
-- 文案超过 40 字、单个应用超过 40 条
-
-**不猜的**：同一个 `when` 配了两个不同 `action`——库里已经点「同意」，新来的点「我同意」，
-两条都留着只会先命中先写的。脚本把它列成冲突，不动手，加 `--yes` 也只是跳过，
-要换就手动改 `overrides.json` 再跑 `build_rules.py`。
+「抽到关键词」占比明显下降，说明上游改了选择器写法，需要看几条样本再调
+`ATTR` 正则。**绝不要在可用应用为 0 时提交**——脚本本身也会中止。
 
 ## 地址
 
@@ -140,14 +93,12 @@ https://fastly.jsdelivr.net/gh/jiangnan57/AdSkipper@main/rules_server/rules.json
 
 - **自动同步**用 jsDelivr 打头（国内稳，晚几小时无所谓）
 - **手动「获取最新规则」**用 raw / Pages 打头（push 完立刻要看到）
-- jsDelivr 对 `@main` 的缓存约 12 小时，`purge.jsdelivr.net` 清了也没用——
-  它缓存的是「main 指向哪个 commit」，不是文件本身（实测三路节点清完仍返回旧版）。
-  所以要「立刻」只能走 raw 或 Pages。
+- jsDelivr 对 `@main` 的缓存约 12 小时，`purge.jsdelivr.net` 清不掉——
+  它缓存的是「main 指向哪个 commit」，不是文件本身。
 - raw 在国内时不时被 TLS reset（真机日志 `Connection reset`），所以 Pages 是必要的第二路。
-  Pages 对仓库根目录构建，**push 后约 1 分钟**生效。
 
 ## 注意
 
 规则是**可执行的界面指令**——它会真的在别的 App 上点下去。
-所以只接受 https，且只往 `apps` 里放自己确认过的文案；
-不确定的规则宁可先写进「学弹窗」在真机上验一遍，再搬进来。
+所以：只接受 https；只转「开屏广告」组；只在自己确认过的文案上放行。
+拿不准的规则，先在真机上用「自检」看一遍命中位置，再决定要不要留。

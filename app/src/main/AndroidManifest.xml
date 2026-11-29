@@ -81,6 +81,12 @@
                 android:value="保持无障碍服务常驻并自检授权状态" />
         </service>
 
+        <!-- 从最近任务划掉之后，1.5 秒后把保活服务叫回来。
+             只由本应用的 PendingIntent 触发，exported=false 即可。 -->
+        <receiver
+            android:name=".service.RestartReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".service.BootReceiver"
             android:exported="true">

@@ -486,6 +486,31 @@ class SkipAccessibilityService : AccessibilityService() {
         Log.i(TAG, "accessibility service connected")
     }
 
+    /**
+     * 服务被解绑：用户从最近任务划掉秒跳、系统回收进程、或用户关掉无障碍开关。
+     *
+     * 返回 true 的意思是「下次系统想绑定时，还让我接」——系统会回调 [onRebind]，
+     * 不必重新走 onCreate/onServiceConnected 那一整套。返回 false（默认）时
+     * 系统会把服务对象丢掉，下次是一个全新的实例。
+     *
+     * 这条不解决「进程被杀」——那种情况连这个回调都不会执行（binder 先死了），
+     * 真正兜底的是 KeepAliveService.onTaskRemoved 排的那个闹钟。
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        SkipLog.add("无障碍服务断开（清理后台或系统回收，稍后会自动重连）")
+        Log.w(TAG, "accessibility service unbound")
+        return true
+    }
+
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+        instance = this
+        lastEventAt = SystemClock.elapsedRealtime()
+        SkipLog.add("无障碍服务已重新连接")
+        Log.i(TAG, "accessibility service rebound")
+    }
+
     // ------------------------------------------------------------------ 微窗
 
     private var ghost: View? = null

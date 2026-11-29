@@ -14,15 +14,15 @@ object Prefs {
     private const val FILE = "adskip_prefs"
 
     /**
-     * 自己的规则库。
+     * 自己的规则库地址。
      *
-     * 以前默认指向社区 BasicRules.json——规则怎么写、什么时候改、改坏了怎么回滚，
-     * 全在别人手里；而且那份是李跳跳哈希数组，连包名都读不出来，出了问题无从查起。
-     * 现在默认指向本仓库的 rules_server/rules.json：内容是我们自己合成、自己发版的，
-     * 版本号、更新日期都写文件里，App 能告诉自己「现在是第几版、多少条」。
+     * **规则内容来自上游 GKD 订阅**（Lin-arm/GKD_subscription，日更），不是我们
+     * 手写的。`tools/import_gkd.py` 在构建期把上游的选择器规则转成秒跳引擎
+     * 能吃的关键词（只取「开屏广告」组），生成 rules_server/rules.json 后 push。
+     * App 这边只是按版本号拉文件，不需要理解 GKD 语法。
      *
-     * 仓库里 tools/build_rules.py 负责把「社区快照 + 自己的修正」合成这份文件，
-     * 改完 push，用户在「规则管理 → 获取最新规则」里就能拿到。
+     * 以前这里是社区 BasicRules.json（李跳跳哈希数组，连包名都读不出来）。
+     * 那份快照来源已归档且没有 LICENSE，已删除；现在文件里只有 GKD 派生的内容。
      */
     const val RULE_LIB_URL =
         "https://cdn.jsdelivr.net/gh/jiangnan57/AdSkipper@main/rules_server/rules.json"

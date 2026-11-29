@@ -12,7 +12,6 @@ import com.miaotiao.adskip.data.TaughtRulesStore
 import com.miaotiao.adskip.engine.RuleDocument
 import com.miaotiao.adskip.net.RemoteRules
 import com.miaotiao.adskip.service.SkipAccessibilityService
-import com.miaotiao.adskip.util.Feedback
 import org.json.JSONObject
 
 class RulesActivity : AppCompatActivity() {
@@ -90,7 +89,7 @@ class RulesActivity : AppCompatActivity() {
                 "还没下载过，现在用的是内置规则\n长按这里可以换库地址"
             else -> buildString {
                 if (meta.version > 0) append("v${meta.version} · ")
-                append("${meta.records} 条规则")
+                append("${meta.records} 个应用")
                 append("\n")
                 if (meta.updatedAt.isNotBlank()) append("${meta.updatedAt} 更新 · ")
                 append("长按换地址")
@@ -226,8 +225,9 @@ class RulesActivity : AppCompatActivity() {
         } else {
             tvTaught.text = "已学会 $n 条弹窗规则 · 查看 / 复制 / 删除"
             btnTaughtClear.visibility = android.view.View.VISIBLE
-            // 没人送回来，学到的规则就永远只在这一台手机上存在
-            btnTaughtSend.visibility = android.view.View.VISIBLE
+            // 规则不再回流到问卷：库已经换成上游 GKD 订阅，
+            // 自己学的规则留在这台手机上用就够了，不再收集。
+            btnTaughtSend.visibility = android.view.View.GONE
         }
     }
 
@@ -286,7 +286,7 @@ class RulesActivity : AppCompatActivity() {
         val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as android.content.ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText("秒跳规则", text))
-        Feedback.showRuleSurvey(this, n)
+        Toast.makeText(this, "已复制 $n 条规则", Toast.LENGTH_SHORT).show()
     }
 
     /** 学错了必须能撤：这条规则会真的去点别人 App 上的按钮 */
