@@ -44,6 +44,8 @@ DEFAULT_URLS = [
 
 SPLASH_PREFIX = "开屏广告"
 MAX_KW_PER_APP = 30
+# 每应用最多留几条「暂不支持」的结构选择器，防止文件被撑大
+MAX_ADV_PER_APP = 12
 
 # [text*="跳过"] / [text="跳过"] / [text^="跳过 "] / [vid="iv_close"]
 # 注意 `*=` 是一个整体：`*` 后面紧跟 `=`，不是 `*` 再跟一个 `=`。
@@ -146,28 +148,63 @@ def rules_of(group):
     return out
 
 
+def selector_of(rule):
+    """取规则的定位表达式，兼认 `matches` 和 `anyMatches`。
+
+    有 20 条开屏规则只写了 `anyMatches`（同一个组里的备选写法），
+    只读 `matches` 会把它们当成空规则扔掉。
+    """
+    t = matches_text(rule)
+    if t:
+        return t
+    m = rule.get("anyMatches")
+    if isinstance(m, list) and m:
+        return " || ".join(str(x) for x in m)
+    if isinstance(m, str):
+        return m
+    return ""
+
+
+def advanced_entry(rule, text):
+    """存下「暂时用不了」的结构选择器，等引擎支持后直接用。
+
+    只留定位用得上的字段：matches / activityIds / excludeMatches。
+    体积按条数封顶，不让这一层把文件撑大一倍。
+    """
+    if not text:
+        return None
+    e = {"m": text[:600]}
+    acts = rule.get("activityIds")
+    if isinstance(acts, list) and acts:
+        e["a"] = [str(x)[:120] for x in acts[:6]]
+    elif isinstance(acts, str) and acts:
+        e["a"] = [acts[:120]]
+    exc = rule.get("excludeMatches")
+    if isinstance(exc, list) and exc:
+        e["x"] = [str(x)[:200] for x in exc[:4]]
+    return e
+
+
 def collect(sub):
     apps = sub.get("apps") or []
     if isinstance(apps, dict):
         apps = [dict(v, id=k) for k, v in apps.items()]
 
     result = {}
-    stats = {"groups": 0, "rules": 0, "expr": 0, "dropped": 0}
+    stats = {"groups": 0, "rules": 0, "expr": 0, "dropped": 0, "advanced": 0}
     for app in apps:
         pkg = (app.get("id") or "").strip()
         if not pkg or len(pkg) > 200:
             continue
         exprs = []
+        adv = []
         for g in app.get("groups") or []:
             if not (g.get("name") or "").startswith(SPLASH_PREFIX):
                 continue
             stats["groups"] += 1
             for r in rules_of(g):
                 stats["rules"] += 1
-                text = matches_text(r)
-                if not text:
-                    stats["dropped"] += 1
-                    continue
+                text = selector_of(r)
                 got = []
                 for kind, op, value in ATTR.findall(text):
                     expr = keyword_expr(kind, op or "", value)
@@ -176,8 +213,11 @@ def collect(sub):
                 if got:
                     stats["expr"] += 1
                     exprs.extend(got)
-                else:
-                    stats["dropped"] += 1
+                    continue
+                stats["dropped"] += 1
+                e = advanced_entry(r, text)
+                if e:
+                    adv.append(e)
         if not exprs:
             continue
         # 去重 + 优先保留明确带「跳过」语义的词，其余按出现顺序
@@ -189,10 +229,23 @@ def collect(sub):
             seen.add(e)
             uniq.append(e)
         uniq.sort(key=lambda e: 0 if ("跳过" in e or "skip" in e.lower()) else 1)
-        result[pkg] = {
+        obj = {
             "name": (app.get("name") or "")[:60],
             "splash": {"keywords": uniq[:MAX_KW_PER_APP], "action": "click"},
         }
+        # 用不了的结构选择器一起带上：现在的引擎会忽略这个字段，
+        # 以后实现选择器匹配时不必重新解析上游。
+        if adv:
+            seen_m = set()
+            keep = []
+            for e in adv:
+                if e["m"] in seen_m:
+                    continue
+                seen_m.add(e["m"])
+                keep.append(e)
+            obj["advanced"] = keep[:MAX_ADV_PER_APP]
+            stats["advanced"] += len(obj["advanced"])
+        result[pkg] = obj
     return result, stats
 
 
@@ -264,8 +317,9 @@ def main():
     print("上游：%s  v%s  %d 个应用" % (sub.get("name"), sub.get("version"), len(sub.get("apps") or [])))
 
     apps, stats = collect(sub)
-    print("开屏组 %d / 规则 %d / 抽到关键词 %d / 丢弃 %d" % (
-        stats["groups"], stats["rules"], stats["expr"], stats["dropped"]))
+    print("开屏组 %d / 规则 %d / 抽到关键词 %d / 丢弃 %d（其中暂存备用 %d）" % (
+        stats["groups"], stats["rules"], stats["expr"], stats["dropped"],
+        stats.get("advanced", 0)))
     print("可用应用：%d" % len(apps))
 
     if not args.no_overrides:

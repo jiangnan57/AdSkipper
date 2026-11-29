@@ -1,5 +1,5 @@
 {
- "version": 6,
+ "version": 7,
  "updatedAt": "2026-11-29",
  "source": "Lin-arm/GKD_subscription v648（仅开屏广告组）",
  "apps": {
@@ -10,7 +10,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true]"
+    },
+    {
+     "m": "@ImageView[width<138 && height<138] < * < ViewGroup +(2,3) [childCount=1] >2 [text=\"广告\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.danlan.xiaolan": {
    "name": "Blued X",
@@ -19,7 +27,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[width<156 && height<156] < [visibleToUser=true] < [childCount=1] +2 ViewGroup >2 [text=\"广告\"]"
+    }
+   ]
   },
   "com.eco.global.app": {
    "name": "ECOVACS HOME",
@@ -37,7 +50,21 @@
      "关闭"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[desc=\"Interstitial close button\"]",
+     "a": [
+      "com.google.android.gms.ads.AdActivity"
+     ]
+    },
+    {
+     "m": "WebView >2 View[childCount=3] >2 View[childCount=2] > View[childCount=2] > View[childCount=1] > Button[clickable=true]",
+     "a": [
+      "com.google.android.gms.ads.AdActivity"
+     ]
+    }
+   ]
   },
   "com.chowbus.branded.molly": {
    "name": "Molly Tea",
@@ -64,7 +91,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"ksad_splash_root_container\"] [childCount=3] > @ImageView[clickable=true] - [text=\"|\"]"
+    }
+   ]
   },
   "com.ksf.yyx": {
    "name": "OMOFUN",
@@ -74,7 +106,12 @@
      "+跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"ksad_splash_root_container\"] [childCount=3] > @ImageView[clickable=true] - [text=\"|\"]"
+    }
+   ]
   },
   "com.weilaishanhai.oopz": {
    "name": "Oopz",
@@ -83,7 +120,18 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[id=\"com.wangmai.allmodules:id/wm_image_clear\"] <2 RelativeLayout[childCount=2] < FrameLayout < [vid=\"wm_reward_main\"]"
+    },
+    {
+     "m": "@View[clickable=true][childCount=0][width<120 && height<120] < RelativeLayout[childCount=1] <2 RelativeLayout[childCount=2] < [id=\"android:id/content\"]",
+     "a": [
+      "cn.jy.ad.sdk.activity.AdDetailActivity"
+     ]
+    }
+   ]
   },
   "com.picacomic.fregata": {
    "name": "PicACG",
@@ -139,7 +187,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"cover_pic\"]"
+    }
+   ]
   },
   "com.bbk.theme": {
    "name": "(vivo)主题",
@@ -262,7 +315,12 @@
      "关闭"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.babytree.apps.pregnancy": {
    "name": "宝宝树孕育",
@@ -271,7 +329,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[childCount=0][clickable=true][visibleToUser=true] < RelativeLayout < FrameLayout + RelativeLayout >2 [text^=\"摇一摇\"]"
+    }
+   ]
   },
   "cn.wenyu.bodian": {
    "name": "波点音乐",
@@ -289,7 +352,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"mTasksView\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.mzk.android": {
    "name": "大连明珠卡",
@@ -316,7 +387,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"animation_view\"]"
+    }
+   ]
   },
   "com.mxchip.petmarvel": {
    "name": "滴宠生活",
@@ -325,7 +401,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.dongqiudi.news": {
    "name": "懂球帝",
@@ -335,7 +416,12 @@
      "互动广告"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"]"
+    }
+   ]
   },
   "com.citiccard.mobilebank": {
    "name": "动卡空间",
@@ -344,7 +430,12 @@
      "btn_skip"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"jump\"]"
+    }
+   ]
   },
   "com.shizi.tool.p3": {
    "name": "动漫共和国",
@@ -380,7 +471,18 @@
      "ad_view"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200 && height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true]"
+    },
+    {
+     "m": "@View[width<170 && height<170] <3 FrameLayout <2 FrameLayout < [vid=\"sdk_view\"]"
+    },
+    {
+     "m": "@View[width<170 && height<170] <3 FrameLayout[childCount=3] < [vid=\"sdk_view\"]"
+    }
+   ]
   },
   "com.tnscreen.main": {
    "name": "多屏互动",
@@ -428,7 +530,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[clickable=true][width<160 && height<160] - [width>=720] <2 FrameLayout[childCount=3] < * < [vid=\"splashAdContainer\"]"
+    }
+   ]
   },
   "com.zy.flt_yishang": {
    "name": "飞猫管家",
@@ -457,7 +564,15 @@
      "ms_skipView"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[clickable=true][visibleToUser=true] - [text=\"|\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.maidu.gkld": {
    "name": "公考雷达",
@@ -615,7 +730,15 @@
      "mJumpBtn"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    },
+    {
+     "m": "[vid=\"animation_view\"]"
+    }
+   ]
   },
   "com.jdcar.jch": {
    "name": "京东养车",
@@ -634,7 +757,15 @@
      "ad_container"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\" || text*=\"Shake\"]"
+    },
+    {
+     "m": "@ImageView[childCount=0] < ViewGroup < ViewGroup +(2,3) ViewGroup >2 [text=\"广告\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.kugou.android.lite": {
    "name": "酷狗概念版",
@@ -652,7 +783,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[desc=\"createSkipView\"]"
+    }
+   ]
   },
   "com.kuaishou.nebula": {
    "name": "快手极速版",
@@ -673,7 +809,12 @@
      "互动广告"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.liuguang.down": {
    "name": "流光助手",
@@ -719,7 +860,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    },
+    {
+     "m": "[id$=\"spalsh_ad_view\"] >4 [id$=\"native_container\"] >2 [vid=\"contentView\"]"
+    }
+   ]
   },
   "com.gentle.ppcat": {
    "name": "皮皮喵",
@@ -728,7 +877,18 @@
      "关闭喵"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@FrameLayout - LinearLayout >2 [text$=\"惊喜奖励\"]"
+    },
+    {
+     "m": "[text=\"放弃奖励离开\"]"
+    },
+    {
+     "m": "@ImageView - WebView > [text=\"优量汇-插屏视频endcard\"]"
+    }
+   ]
   },
   "com.xunmeng.pinduoduo": {
    "name": "拼多多",
@@ -756,7 +916,12 @@
      "+跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.Qunar": {
    "name": "去哪儿旅行",
@@ -774,7 +939,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"view_count_shake\"]"
+    }
+   ]
   },
   "com.hihonor.appmarket": {
    "name": "荣耀应用市场",
@@ -810,7 +980,12 @@
      "close_view"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[clickable=true] <2 [vid=\"advertising_container\"]"
+    }
+   ]
   },
   "com.huawei.lives": {
    "name": "生活服务",
@@ -828,7 +1003,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView < [width<137 && height<137] < [visibleToUser=true] +n ViewGroup >2 [text=\"广告\"]"
+    },
+    {
+     "m": "TextView - @View[id=null][text=null][desc=null][clickable=true][width<148 && height<148] <3 FrameLayout[childCount=4] <<n [id=\"android:id/content\"]"
+    }
+   ]
   },
   "com.oneshareclap.malaysian": {
    "name": "水果派",
@@ -874,7 +1057,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[width<147 && height<147] < [visibleToUser=true] < [childCount=1] +3 ViewGroup >2 [text=\"广告\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200 && height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"]"
+    }
+   ]
   },
   "com.kylindev.totalk": {
    "name": "滔滔对讲",
@@ -954,7 +1145,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@[id=\"android:id/title\"][childCount=0][width<150] < LinearLayout < [parent=null]"
+    },
+    {
+     "m": "@[id=\"android:id/title\"][childCount=0][width>=150] < LinearLayout < [parent=null]"
+    }
+   ]
   },
   "com.seasun.tech.woh.jx3companion": {
    "name": "推栏",
@@ -1000,7 +1199,12 @@
      "ad_skip"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.netease.mail": {
    "name": "网易邮箱大师",
@@ -1009,7 +1213,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    },
+    {
+     "m": "[vid=\"animation_view\"]"
+    }
+   ]
   },
   "com.netease.cloudmusic": {
    "name": "网易云音乐",
@@ -1068,7 +1280,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[clickable=true][childCount=0][visibleToUser=true] +(2,3) LinearLayout >2 [vid=\"sig_ad_privacy_ll\"]"
+    }
+   ]
   },
   "com.xingin.xhs": {
    "name": "小红书",
@@ -1079,7 +1296,12 @@
      "关闭广告"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"splash_count_down_view\"]"
+    }
+   ]
   },
   "com.miui.player": {
    "name": "小米音乐",
@@ -1117,7 +1339,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@[vid^=\"btn_next_\"] - [vid=\"native_ad_container\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.chaoxing.mobile": {
    "name": "学习通",
@@ -1135,7 +1365,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "[vid=\"native_container\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.cctv.yangshipin.app.androidp": {
    "name": "央视频",
@@ -1154,7 +1392,12 @@
      "ms_skipView"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.yingyonghui.market": {
    "name": "应用汇",
@@ -1173,7 +1416,15 @@
      "ms_skipView"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    },
+    {
+     "m": "[vid=\"animation_view\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.ydtx.camera": {
    "name": "元道经纬相机",
@@ -1182,7 +1433,15 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true]"
+    },
+    {
+     "m": "@View[id=null][text=null][desc=null][clickable=true][height<123] - LinearLayout >2 [text*=\"广告\"][text.length<10]"
+    }
+   ]
   },
   "com.tencent.djcity": {
    "name": "掌上道聚城",
@@ -1218,7 +1477,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.zhihu.android": {
    "name": "知乎",
@@ -1231,7 +1495,15 @@
      "ad_skip"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "TextView[width<114 && height<67] - @View[clickable=true][visibleToUser=true][width<135] <3 FrameLayout[childCount=4][getChild(1).getChild(0).childCount=3] <2 FrameLayout[childCount=2][getChild(0).width=0] < [vid=\"show_layout\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200 && height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.pcs.knowing_weather": {
    "name": "知天气",
@@ -1296,7 +1568,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@FrameLayout[childCount=2] > [vid=\"ll_top_right\"][childCount=0]"
+    }
+   ]
   },
   "com.hihonor.android.thememanager": {
    "name": "主题",
@@ -1325,7 +1602,15 @@
      "ms_skipView"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    },
+    {
+     "m": "[vid=\"contentView\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.chunqiu.ah": {
    "name": "AH视频",
@@ -1334,7 +1619,15 @@
      "+跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView - [text=\"|\"]"
+    },
+    {
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true] || FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0][visibleToUser=true]"
+    }
+   ]
   },
   "com.ruanmei.ithome": {
    "name": "IT之家",
@@ -1361,7 +1654,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@View[clickable=true][childCount=0] +2 * >3 [text^=\"向上滑动\"][visibleToUser=true]"
+    }
+   ]
   },
   "com.tencent.qqmusic": {
    "name": "QQ音乐",
@@ -1379,7 +1677,18 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "TextView[width<200] - @View[clickable=true][width<170 && height<170] - FrameLayout[childCount=1][height=getPrev(2).height] <2 [childCount=4] <2 FrameLayout < [vid=\"splash_container\"]"
+    },
+    {
+     "m": "@View[clickable=true][width<170 && height<170] - FrameLayout[height=getPrev(1).height] <2 [childCount=3] < [vid=\"splash_container\"]"
+    },
+    {
+     "m": "@ImageView[width<140 && height<140][visibleToUser=true][vid=null][text=null] < * < ViewGroup +n ViewGroup[index=parent.childCount.minus(1)] >2 [text=\"广告\"]"
+    }
+   ]
   },
   "com.suda.yzune.wakeupschedule": {
    "name": "WakeUp课程表",
@@ -1388,7 +1697,12 @@
      "跳过"
     ],
     "action": "click"
-   }
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[visibleToUser=true][width<156 && height<156] < * < [width>1000] +2 ViewGroup >2 [text=\"广告\"]"
+    }
+   ]
   },
   "com.sina.weibo": {
    "name": "微博",
