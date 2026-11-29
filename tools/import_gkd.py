@@ -47,7 +47,9 @@ MAX_KW_PER_APP = 30
 
 # [text*="跳过"] / [text="跳过"] / [text^="跳过 "] / [vid="iv_close"]
 # 注意 `*=` 是一个整体：`*` 后面紧跟 `=`，不是 `*` 再跟一个 `=`。
-ATTR = re.compile(r'\[(text|desc|vid)\s*(\*|\^|\$)?\s*=\s*"([^"]{1,40})"')
+# `id=` 和 `vid=` 是同一件事的两种写法（GKD 两种都吃），华为系用的就是
+# `[id="com.huawei.hms.ads.uiengine:id/hiad_skip_text"]`，不认的话整片漏掉。
+ATTR = re.compile(r'\[(text|desc|vid|id)\s*(\*|\^|\$)?\s*=\s*"([^"]{1,64})"')
 
 # 这些词抽出来没有任何定位意义（"跳过"这类核心词不能禁：开屏规则里
 # 绝大多数就是 `[text*="跳过"]`，禁掉等于把整份订阅清空）
@@ -57,6 +59,11 @@ BAN_WORDS = {"", "true", "false", "null", "x", "×", "X", "✕", "✖", "广告"
 # 随机短 id（`a1`、`iv`）在别的界面上也大量存在，收进去等于埋雷。
 VID_HINT = re.compile(r"(skip|close|ad|splash|jump|pass)", re.I)
 
+# 长 id 只收「按钮名」，不收「容器名」。
+# `ksad_splash_circle_skip_view` 点了是跳过，`ksad_splash_root_container`
+# 点了是开广告——后者宁可漏，不能点。
+BTN_HINT = re.compile(r"(skip|close|jump|pass)", re.I)
+
 # 文字词必须带「跳过 / 关闭 / 广告」这类语义。
 # 不加这层会捞进「支持开发者」「第三方应用」「点击即可进入」——
 # 它们是同一个组里的推广弹窗，不是开屏按钮，留着只会在开屏页乱点。
@@ -65,7 +72,11 @@ WORD_HINT = re.compile(r"(跳过|跳過|skip|关闭|close|广告|ad)", re.I)
 
 def clean_value(kind, value):
     v = value.strip()
-    if not (1 <= len(v) <= 12):
+    # 文字词短（按钮上最多五六个字）；资源 id 可以很长，
+    # `ksad_splash_circle_skip_view`、`imageButton_popup_close` 都是真的跳过按钮，
+    # 按 12 字符卡会整片漏掉。
+    limit = 64 if kind == "vid" else 12
+    if not (1 <= len(v) <= limit):
         return None
     if v.lower() in BAN_WORDS:
         return None
@@ -79,6 +90,8 @@ def clean_value(kind, value):
     if kind == "vid":
         if len(v) < 5 or not VID_HINT.search(v):
             return None
+        if len(v) > 12 and not BTN_HINT.search(v):
+            return None
         return v
     if not WORD_HINT.search(v):
         return None
@@ -91,6 +104,16 @@ def keyword_expr(kind, op, value):
     秒跳的修饰符：+ 开头 / - 结尾 / = 完全相等 / 无修饰 = 包含。
     GKD 的 text*= 是包含，text= 是相等，text^= 是开头，text$= 是结尾。
     """
+    if kind == "id":
+        # `com.huawei.hms.ads.uiengine:id/hiad_skip_text` → `hiad_skip_text`
+        name = value.rsplit("/", 1)[-1]
+        # `id=` 常被写成「旁边那个广告容器在哪」的参照物
+        # （`@[vid="ivClose"] - * >2 [id="inmobi-ad"]`），点了就是打开广告。
+        # 这里只认按钮名，宁漏不点。
+        if not BTN_HINT.search(name):
+            return None
+        value = name
+        kind = "vid"
     v = clean_value(kind, value)
     if v is None:
         return None

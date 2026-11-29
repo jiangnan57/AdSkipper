@@ -1,5 +1,5 @@
 {
- "version": 5,
+ "version": 6,
  "updatedAt": "2026-11-29",
  "source": "Lin-arm/GKD_subscription v648（仅开屏广告组）",
  "apps": {
@@ -70,6 +70,7 @@
    "name": "OMOFUN",
    "splash": {
     "keywords": [
+     "ksad_splash_circle_skip_view",
      "+跳过"
     ],
     "action": "click"
@@ -80,6 +81,15 @@
    "splash": {
     "keywords": [
      "跳过"
+    ],
+    "action": "click"
+   }
+  },
+  "com.picacomic.fregata": {
+   "name": "PicACG",
+   "splash": {
+    "keywords": [
+     "imageButton_popup_close"
     ],
     "action": "click"
    }
@@ -179,6 +189,15 @@
     "action": "click"
    }
   },
+  "com.ssports.mobile.video": {
+   "name": "爱奇艺体育",
+   "splash": {
+    "keywords": [
+     "tv_jump_start_ad"
+    ],
+    "action": "click"
+   }
+  },
   "com.qiyi.video.pad": {
    "name": "爱奇艺PAD",
    "splash": {
@@ -272,6 +291,15 @@
     "action": "click"
    }
   },
+  "com.mzk.android": {
+   "name": "大连明珠卡",
+   "splash": {
+    "keywords": [
+     "cll_splash_skip"
+    ],
+    "action": "click"
+   }
+  },
   "com.zmzx.college.search": {
    "name": "大学搜题酱",
    "splash": {
@@ -322,6 +350,7 @@
    "name": "动漫共和国",
    "splash": {
     "keywords": [
+     "tobid_splash_skip_ll",
      "ms_skipView",
      "跳过"
     ],
@@ -357,6 +386,7 @@
    "name": "多屏互动",
    "splash": {
     "keywords": [
+     "welcome_ad_view_skip",
      "跳过",
      "close_button"
     ],
@@ -456,6 +486,15 @@
     "action": "click"
    }
   },
+  "com.wallstreetcn.news": {
+   "name": "华尔街见闻",
+   "splash": {
+    "keywords": [
+     "iv_jump_parent"
+    ],
+    "action": "click"
+   }
+  },
   "com.huawei.browser": {
    "name": "华为浏览器",
    "splash": {
@@ -469,7 +508,17 @@
    "name": "华为视频",
    "splash": {
     "keywords": [
+     "hiad_skip_text",
      "跳过"
+    ],
+    "action": "click"
+   }
+  },
+  "com.huawei.android.totemweather": {
+   "name": "华为天气",
+   "splash": {
+    "keywords": [
+     "hiad_skip_text"
     ],
     "action": "click"
    }
@@ -497,6 +546,15 @@
    "splash": {
     "keywords": [
      "跳过"
+    ],
+    "action": "click"
+   }
+  },
+  "com.huawei.health": {
+   "name": "华为运动健康",
+   "splash": {
+    "keywords": [
+     "hiad_skip_text"
     ],
     "action": "click"
    }
@@ -596,10 +654,20 @@
     "action": "click"
    }
   },
+  "com.kuaishou.nebula": {
+   "name": "快手极速版",
+   "splash": {
+    "keywords": [
+     "splash_skip_text"
+    ],
+    "action": "click"
+   }
+  },
   "com.nn.accelerator.box": {
    "name": "雷神加速器",
    "splash": {
     "keywords": [
+     "tobid_splash_skip_ll",
      "skip_button",
      "跳过",
      "互动广告"
@@ -675,6 +743,7 @@
    "name": "起点读书",
    "splash": {
     "keywords": [
+     "splash_skip_button",
      "跳过"
     ],
     "action": "click"
@@ -703,6 +772,15 @@
    "splash": {
     "keywords": [
      "跳过"
+    ],
+    "action": "click"
+   }
+  },
+  "com.hihonor.appmarket": {
+   "name": "荣耀应用市场",
+   "splash": {
+    "keywords": [
+     "tv_operation_skip"
     ],
     "action": "click"
    }
@@ -798,6 +876,15 @@
     "action": "click"
    }
   },
+  "com.kylindev.totalk": {
+   "name": "滔滔对讲",
+   "splash": {
+    "keywords": [
+     "adgain_splash_skip_ll"
+    ],
+    "action": "click"
+   }
+  },
   "com.taobao.taobao": {
    "name": "淘宝",
    "splash": {
@@ -851,6 +938,15 @@
     "action": "click"
    }
   },
+  "com.MobileTicket": {
+   "name": "铁路12306",
+   "splash": {
+    "keywords": [
+     "tv_main_splash_skip"
+    ],
+    "action": "click"
+   }
+  },
   "com.hexin.plat.android": {
    "name": "同花顺",
    "splash": {
@@ -874,6 +970,15 @@
    "splash": {
     "keywords": [
      "rl_skip"
+    ],
+    "action": "click"
+   }
+  },
+  "com.onelap.bls.dear": {
+   "name": "顽鹿运动",
+   "splash": {
+    "keywords": [
+     "ll_skip_advertisement_splash"
     ],
     "action": "click"
    }
@@ -948,6 +1053,7 @@
    "name": "下厨房",
    "splash": {
     "keywords": [
+     "skip_container",
      "跳过",
      "ad_container"
     ],
@@ -958,6 +1064,7 @@
    "name": "向日葵远程控制",
    "splash": {
     "keywords": [
+     "tobid_splash_skip_text",
      "跳过"
     ],
     "action": "click"
@@ -1049,6 +1156,15 @@
     "action": "click"
    }
   },
+  "com.yingyonghui.market": {
+   "name": "应用汇",
+   "splash": {
+    "keywords": [
+     "splashAdvert_skipLayout"
+    ],
+    "action": "click"
+   }
+  },
   "com.gamersky": {
    "name": "游民星空",
    "splash": {
@@ -1082,6 +1198,15 @@
    "splash": {
     "keywords": [
      "跳过"
+    ],
+    "action": "click"
+   }
+  },
+  "com.zgnet.eClass": {
+   "name": "掌医课堂",
+   "splash": {
+    "keywords": [
+     "tv_close_time"
     ],
     "action": "click"
    }
