@@ -1,0 +1,39 @@
+name: rules
+
+# 每天北京时间 03:10 跟一次上游 GKD 订阅。
+# 上游是日更的，手动跑脚本总会忘；这里让机器跑，只在上游真变了才提交。
+on:
+  schedule:
+    - cron: "10 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # runner 在境外，raw 比 jsDelivr 快也稳；脚本本身只依赖标准库
+      - name: Convert upstream subscription
+        run: |
+          python tools/import_gkd.py \
+            --src https://raw.githubusercontent.com/Lin-arm/GKD_subscription/main/dist/gkd.json5
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- rules_server/rules.json; then
+            echo "上游没有变化，不提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rules_server/rules.json
+          git commit -m "规则库：跟进上游 GKD 订阅"
+          git push

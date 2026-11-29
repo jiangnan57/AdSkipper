@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      # 规则库每天由 rules.yml 跟进上游，变一次就重新编一遍 APK 纯属浪费
+      - 'rules_server/**'
   workflow_dispatch:
 
 concurrency:
