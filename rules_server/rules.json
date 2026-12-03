@@ -1,7 +1,7 @@
 {
- "version": 7,
- "updatedAt": "2026-12-02",
- "source": "Lin-arm/GKD_subscription v652（仅开屏广告组）",
+ "version": 8,
+ "updatedAt": "2026-12-03",
+ "source": "Lin-arm/GKD_subscription v653（仅开屏广告组）",
  "apps": {
   "info.muge.appshare": {
    "name": "AppShare",
@@ -1440,6 +1440,21 @@
     },
     {
      "m": "@View[id=null][text=null][desc=null][clickable=true][height<123] - LinearLayout >2 [text*=\"广告\"][text.length<10]"
+    }
+   ]
+  },
+  "com.wish.ycj": {
+   "name": "云成绩",
+   "splash": {
+    "keywords": [
+     "跳过",
+     "ptg_ad_logo"
+    ],
+    "action": "click"
+   },
+   "advanced": [
+    {
+     "m": "@ImageView[visibleToUser=true] < [childCount=1][width<200 && height<200] < ViewGroup[width>=720] <n ViewGroup[id=null][text=null][desc.length=6][childCount>3][parent.desc=\"virtualNode\"] >(3,4) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\" || text=\"向上滑动\" || text=\"广告\"][visibleToUser=true]"
     }
    ]
   },
