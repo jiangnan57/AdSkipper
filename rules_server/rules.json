@@ -1,7 +1,7 @@
 {
- "version": 10,
- "updatedAt": "2026-12-24",
- "source": "Lin-arm/GKD_subscription v670（仅开屏广告组）",
+ "version": 11,
+ "updatedAt": "2026-12-25",
+ "source": "Lin-arm/GKD_subscription v671（仅开屏广告组）",
  "apps": {
   "info.muge.appshare": {
    "name": "AppShare",
@@ -13,7 +13,7 @@
    },
    "advanced": [
     {
-     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0] <n FrameLayout[childCount>2][text=null][desc=null] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\"][visibleToUser=true]"
+     "m": "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200 && height<200] -(1,2) FrameLayout[text=null][desc=null][(childCount=1 && parent.childCount>2 && parent.getChild(parent.childCount.minus(1)).name$=\"TextView\") || (childCount=3 && getChild(2).name$=\"TextView\")] >(n+6) [text*=\"第三方应用\" || text*=\"扭动手机\" || text*=\"点击或上滑\" || text*=\"省钱好物\" || text*=\"扭一扭\" || text*=\"落地页\" || text*=\"三方APP\"][visibleToUser=true]"
     },
     {
      "m": "@ImageView[width<138 && height<138] < * < ViewGroup +(2,3) [childCount=1] >2 [text=\"广告\"][visibleToUser=true]"
