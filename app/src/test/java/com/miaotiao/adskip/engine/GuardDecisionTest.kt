@@ -64,7 +64,8 @@ class GuardDecisionTest {
         inputPkg: String? = null,
         inputAgoMs: Long = Long.MAX_VALUE,
         inputFullscreen: Boolean = false,
-        adSeen: Boolean = false
+        adSeen: Boolean = false,
+        deeplink: Boolean = false
     ): GuardDecision.Verdict = GuardDecision.decide(
         GuardDecision.Context(
             destPkg = dest,
@@ -87,7 +88,8 @@ class GuardDecisionTest {
             inputPkg = inputPkg,
             userInputAgoMs = inputAgoMs,
             inputFullscreen = inputFullscreen,
-            originAdSeenRecently = adSeen
+            originAdSeenRecently = adSeen,
+            destEntryIsDeeplink = deeplink
         )
     )
 
@@ -998,6 +1000,63 @@ class GuardDecisionTest {
             dest = miStore, origin = wakeup, cold = true, settled = false, dtMs = 3_000L,
             inputPkg = wakeup, inputAgoMs = 800L
         )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+    // ================================================================
+    // 十三、广告页用 deeplink 拉起支付宝（v1.10.0）
+    //
+    // 实测链路（2026-12-28）：番茄小说「点击关闭广告并退出小说」广告页
+    // 自动跳 com.eg.android.AlipayGphone/com.alipay.mobile.quinox.SchemeLauncherActivity，
+    // 距上次用户点击 24.9 秒。这就是那条「每次进那个页面就被拽去支付宝」。
+    // ================================================================
+
+    @Test
+    fun 番茄广告页deeplink拉起支付宝要拦() {
+        // 读了很久（dt 74s）+ 已进正片（settled=true）+ 没开屏证据 ——
+        // 旧逻辑的三道门全把它放过去，只有「入口是 scheme」这一条能认出来。
+        val v = judge(
+            dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
+            dtMs = 74_728L, inputPkg = tomato, inputAgoMs = 24_910L, deeplink = true
+        )
+        assertEquals("广告 deeplink 唤起支付宝必须拦", GuardDecision.Action.BACK, v.action)
+        assertEquals(GuardDecision.Tier.HIGH, v.tier)
+    }
+
+    @Test
+    fun 桌面点图标打开支付宝不拦() {
+        // 点图标走 launcher Activity，deeplink=false —— 走原来的白名单放过
+        val v = judge(dest = alipay, origin = tomato, settled = true, dtMs = 3_000L, deeplink = false)
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 微信里deeplink拉起支付宝不拦() {
+        // 来源是用户主动操作的 App，deeplink 也是用户点的
+        val v = judge(dest = alipay, origin = weixin, dtMs = 3_000L, deeplink = true)
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 用户刚在番茄里点过就不拦支付宝() {
+        // 番茄里点「提现」→ 支付宝授权：正常流程，不能被弹回来
+        val v = judge(
+            dest = alipay, origin = tomato, dtMs = 3_000L,
+            inputPkg = tomato, inputAgoMs = 500L, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 非广告高发来源deeplink拉起支付宝不拦() {
+        // 课程表这类不在 AD_PRONE 里的 App 的 deeplink，宁可放过
+        val v = judge(dest = alipay, origin = wakeup, dtMs = 3_000L, deeplink = true)
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 桌面来源deeplink拉起支付宝不拦() {
+        // NFC 碰一碰/负一屏走 scheme 唤起支付宝，来源是桌面或负一屏
+        val v = judge(dest = alipay, origin = null, dtMs = 3_000L, deeplink = true)
         assertEquals(GuardDecision.Action.KEEP, v.action)
     }
 }

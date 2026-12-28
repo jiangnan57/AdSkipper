@@ -193,6 +193,30 @@ object JumpGuard {
     private var cachedList: List<String> = emptyList()
 
     /**
+     * 这次进目标 App，走的是不是「非 launcher 入口」（deeplink / scheme）。
+     *
+     * 桌面点图标、任务列表点回来 → launcher Activity；
+     * 广告的 `alipays://`、`tbopen://` 这类 scheme，或者「在 App 中打开」链接
+     * → 另一个入口 Activity（支付宝实测是
+     * `com.alipay.mobile.quinox.SchemeLauncherActivity`）。
+     *
+     * 拿不到 launcher class（个别 ROM 的包管理器问题）时返回 false = 不知道，
+     * 不能凭「猜不出来」去拦。
+     */
+    private fun isNonLauncherEntry(
+        service: SkipAccessibilityService,
+        pkg: String,
+        cls: String
+    ): Boolean = runCatching {
+        val launch = service.packageManager.getLaunchIntentForPackage(pkg)
+            ?.component?.className ?: return false
+        if (launch == cls) return false
+        // 部分 ROM 给的是相对类名（`.MainActivity`），两端对齐再比
+        if (launch.endsWith(cls) || cls.endsWith(launch)) return false
+        true
+    }.getOrDefault(false)
+
+    /**
      * 前台 App 变了。
      *
      * @param pkg 新的前台包名
@@ -388,6 +412,16 @@ object JumpGuard {
         }
         val adSeen = origin != null && adSeenPkg == origin && now - adSeenAt <= AD_SEEN_TTL_MS
 
+        // 目的地是不是被 deeplink / scheme 拉起来的（而不是用户点图标）。
+        // 只对「用户主动打开的 App」算：它们是唯一会被 ② 一刀切放过的目的地，
+        // 而广告恰好最爱用 scheme 把它们拉起来（实测 番茄广告页 →
+        // 支付宝 SchemeLauncherActivity）。
+        val destEntryIsDeeplink = destIsUserDriven && !className.isNullOrBlank() &&
+            isNonLauncherEntry(service, pkg, className)
+        if (destEntryIsDeeplink) {
+            android.util.Log.d("AdSkip", "guard deeplink dest=$pkg cls=$className 入口不是 launcher Activity")
+        }
+
         val ctx = GuardDecision.Context(
             destPkg = pkg,
             destChanged = changed,
@@ -410,7 +444,8 @@ object JumpGuard {
             inputPkg = tap?.pkg,
             userInputAgoMs = inputAgo,
             inputFullscreen = tap?.fullscreen == true,
-            originAdSeenRecently = adSeen
+            originAdSeenRecently = adSeen,
+            destEntryIsDeeplink = destEntryIsDeeplink
         )
 
         val verdict = GuardDecision.decide(ctx)

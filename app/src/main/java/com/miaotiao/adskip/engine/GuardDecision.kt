@@ -425,7 +425,16 @@ object GuardDecision {
         val inputPkg: String? = null,
         val userInputAgoMs: Long = Long.MAX_VALUE,
         val inputFullscreen: Boolean = false,
-        val originAdSeenRecently: Boolean = false
+        val originAdSeenRecently: Boolean = false,
+        /**
+         * 目的地的这个 Activity 是不是「非 launcher」入口（deeplink / scheme 拉起）。
+         *
+         * 用户在桌面点图标走的是 launcher Activity；广告的 scheme 跳转、
+         * 「在支付宝打开」这类链接走的是另一个入口 Activity
+         * （实测支付宝是 `com.alipay.mobile.quinox.SchemeLauncherActivity`）。
+         * 拿不到类名（轮询路径）时一律 false = 不知道，不据此判定。
+         */
+        val destEntryIsDeeplink: Boolean = false
     )
 
     /**
@@ -527,7 +536,15 @@ object GuardDecision {
         // ② 目的地是用户主动打开的 App（微信/QQ/支付宝/钉钉……）。
         //    NFC 唤起支付宝就落在这里：这是用户自己的意图，
         //    绝不能因为「时间上碰巧落在窗口里」就弹回去。
-        if (c.destIsUserDriven) {
+        //
+        //    唯一例外：**deeplink / scheme 拉起来**的那一次。
+        //    实测（2026-12-28）：番茄小说「点击关闭广告并退出小说」那个广告页，
+        //    进去就自动跳 `com.eg.android.AlipayGphone / com.alipay.mobile.quinox.SchemeLauncherActivity`
+        //    ——入口是 SchemeLauncherActivity（scheme 入口），而桌面点图标走的是
+        //    launcher Activity；当时距用户上一次点击已 24.9 秒，纯广告行为。
+        //    以前这里一刀切放过，所以「每次进那个广告页就被拽去支付宝」。
+        //    下面 ④' 负责真正拦这种，这里只把「deeplink 的那一类」放进判定链。
+        if (c.destIsUserDriven && !c.destEntryIsDeeplink) {
             return keep("目的地是用户主动打开的 App")
         }
 
@@ -576,6 +593,25 @@ object GuardDecision {
         //    那些跳转本来就是用户点的。
         if (c.originIsUserDriven) {
             return keep("来源是用户主动操作的 App")
+        }
+
+        // ④' 走到这里的「用户主动 App」只剩 deeplink 拉起那一类（② 只放行了它）。
+        //
+        //   门控只认一条：来源必须是广告高发的真实 App（番茄/抖音/快手/头条……）。
+        //   前面 ③'' 已经排除了「用户刚在来源里点过」，③' 排除了桌面/负一屏，
+        //   ④ 排除了微信/QQ。剩下「广告高发 App 自己把用户送到支付宝」时，
+        //   时间窗一律不参与——用户可能已经读了十分钟才弹出广告页，
+        //   dt=74s 不代表不是广告（见上面的实测）。
+        if (c.destIsUserDriven) {
+            if (!c.originIsAdProne) {
+                return keep("deeplink 唤起 ${c.destPkg}，但来源 ${c.originPkg} 不是广告高发 App")
+            }
+            return back(
+                "广告 deeplink 唤起 ${c.destPkg}（来源 ${c.originPkg}，距上次点击 " +
+                    "${if (c.userInputAgoMs == Long.MAX_VALUE) "无" else "${c.userInputAgoMs}ms"}）",
+                WINDOW_OTHER_MS,
+                Tier.HIGH
+            )
         }
 
         // ⑤ 目的地不在需要拦截的名单里。
