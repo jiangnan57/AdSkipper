@@ -1,6 +1,5 @@
 package com.miaotiao.adskip.engine
 
-import android.graphics.Rect
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Collections
@@ -12,6 +11,13 @@ import java.util.IdentityHashMap
  * 一次遍历（Access.walk）拿全树，规则匹配和启发式判断都用这同一棵树。
  * 所有扫描都通过 NodePool 追踪跨进程节点：结果最多保留 6 个候选，
  * 其余节点在 scan 返回前释放，候选节点由调用方用 recycle(result) 释放。
+ *
+ * 性能（v1.11.0）：
+ * · 节点属性只读一次 —— 先拍成 [NodeView] 快照，页面统计、规则命中、
+ *   启发式三遍都吃快照，不再各自去问 AccessibilityNodeInfo 要 text / desc /
+ *   viewId / bounds（全是 JNI 调用，还要为每个节点新建 Rect）。
+ * · 热路径上的正则全部换成子串 / 字符扫描：AD 词、倒计时、× 图标、
+ *   关闭词、底部导航词。语义不变，但不再为每个节点建一次 Matcher。
  */
 object SplashScanner {
 
@@ -21,7 +27,7 @@ object SplashScanner {
         val byRule: Boolean,
         val reason: String,
         val label: String,
-        val rect: Rect
+        val rect: android.graphics.Rect
     )
 
     class Result(
@@ -36,7 +42,7 @@ object SplashScanner {
         val adFingerprint: Boolean = false,
         /**
          * 这页是不是**开屏广告页**（强标记：广告 SDK 的固定产物）。
-         * 见 [SplashScanner.SPLASH_MARK]。
+         * 见 [SplashScanner] 的 splashMark。
          */
         val splashMark: Boolean = false,
         /**
@@ -50,28 +56,24 @@ object SplashScanner {
         val drawSkip: android.graphics.Rect? = null
     )
 
-    private val COUNTDOWN = Regex("""^\d{1,2}\s*[sS秒]?$""")
-
     /**
-     * 「这是个关闭广告的控件」的判据。
-     *
-     * 以前这里还包含单独的 `close` 和 `关闭`，后果很严重：抖音评论区的关闭×、
-     * 浏览器标签页的关闭、各类弹窗的关闭，无障碍描述全是「关闭」，
-     * 于是每进一次评论区就被自动关掉。现在只认广告专属语义。
+     * 底部导航 / 频道栏的词。命中说明这是内容页，不是开屏页。
+     * 原来是 `^(...)$` 正则，现在是 HashSet：查表即可。
      */
-    private val CLOSE_TOKEN = Regex("""(?i)skip|dismiss|跳过|关闭广告|关闭开屏""")
-
-    /** 页面上有没有「这是广告」的佐证，用来给纯图标×兜底 */
-    private val AD_WORD = Regex("""(?i)\bAD\b|广告|推广|赞助|sponsor""")
-
-    /** 只由 × ✕ ✖ 这类字符组成的节点，就是关闭图标本身 */
-    private val CLOSE_GLYPH = Regex("""^[×✕✖✗xX✘]+$""")
-
-    /** 底部导航 / 频道栏的词。命中说明这是内容页，不是开屏页 */
-    private val TAB_WORDS = Regex(
-        "^(首页|推荐|我的|关注|消息|发现|书架|书城|分类|短剧|视频|小说|听书|直播|" +
-            "购物|赚钱|任务|搜索|排行|榜单|完本|书单|追更)$"
+    private val TAB_WORDS = hashSetOf(
+        "首页", "推荐", "我的", "关注", "消息", "发现", "书架", "书城", "分类",
+        "短剧", "视频", "小说", "听书", "直播", "购物", "赚钱", "任务", "搜索",
+        "排行", "榜单", "完本", "书单", "追更"
     )
+
+    /** 广告佐证词（无大小写） */
+    private val AD_SUB = arrayOf("广告", "推广", "赞助")
+
+    /** 关闭广告专属词（无大小写） */
+    private val CLOSE_SUB = arrayOf("跳过", "关闭广告", "关闭开屏")
+
+    /** 纯 × 图标允许的字符 */
+    private const val CLOSE_GLYPHS = "×✕✖✗xX✘"
 
     /** 打开后会把整树里每个带文字/id 的节点打进 logcat，抓广告控件时用 */
     const val DEBUG_NODES = false
@@ -139,10 +141,13 @@ object SplashScanner {
         // 而开屏广告整段只有 5 秒，卡一次就等于这一轮白扫。
         // 更糟的是按关键词逐个调用，等于把同一棵树重复遍历 N 次。
         //
-        // 自己 walk + 本地正则匹配：oopz 广告页 61 个节点只要 114ms，
+        // 自己 walk + 本地匹配：oopz 广告页 61 个节点只要 114ms，
         // 而且整轮只遍历一次，viewId 和文字一起匹配完。
         val tree = Access.walk(root, Access.MAX_NODES)
         tree.forEach(pool::track)
+
+        // 属性快照：后面三遍（统计 / 规则 / 启发式）都读它，不再重复碰节点
+        val snaps = NodeView.of(tree)
 
         // ---------------- 页面特征统计（必须与规则命中解耦）
         //
@@ -157,18 +162,18 @@ object SplashScanner {
         // 这两类误伤的深层原因就在这里。
         //
         // 所以统计必须在规则命中判断**之前**算，和规则命中完全无关。
-        val stats = pageStats(tree, screenW, screenH, screenArea)
+        val stats = pageStats(snaps, screenW, screenH, screenArea)
 
         // ---------------- 规则命中（本地匹配，零额外 IPC）
-        val fast = ruleHits(tree, splash, screenW, screenH, screenArea)
+        val fast = ruleHits(snaps, splash, screenW, screenH, screenArea)
         if (fast.isNotEmpty()) {
             val top = rank(fast)
             val result = Result(
                 tree.size, elapsed(t0), top.firstOrNull(), top, stats.bigArea,
                 full = false, contentPage = stats.contentPage,
-            adFingerprint = stats.adFingerprint,
-            splashMark = stats.splashMark,
-            drawSkip = stats.drawSkip
+                adFingerprint = stats.adFingerprint,
+                splashMark = stats.splashMark,
+                drawSkip = stats.drawSkip
             )
             pool.releaseExcept(top)
             return result
@@ -177,15 +182,15 @@ object SplashScanner {
             val result = Result(
                 tree.size, elapsed(t0), null, emptyList(), stats.bigArea,
                 full = false, contentPage = stats.contentPage,
-            adFingerprint = stats.adFingerprint,
-            splashMark = stats.splashMark,
-            drawSkip = stats.drawSkip
+                adFingerprint = stats.adFingerprint,
+                splashMark = stats.splashMark,
+                drawSkip = stats.drawSkip
             )
             pool.releaseExcept(emptyList())
             return result
         }
 
-        // ---------------- 慢路径：在同一棵树上做启发式判断
+        // ---------------- 慢路径：在同一份快照上做启发式判断
         //
         // 页面统计已经在上面积好了，这里只补启发式候选。
         val maxAlgoArea = (screenArea * 0.06f).toLong()
@@ -195,25 +200,10 @@ object SplashScanner {
         val algo = ArrayList<Candidate>(6)
 
         if (allowHeuristic) {
-            for (n in tree) {
-                val r = Rect()
-                n.getBoundsInScreen(r)
-                if (r.width() <= 0 || r.height() <= 0) continue
-                val area = r.width().toLong() * r.height()
-                val text = n.text
-                val desc = n.contentDescription
-                val vid = n.viewIdResourceName
-                val hasText = !text.isNullOrBlank() || !desc.isNullOrBlank()
-                if (!hasText && vid.isNullOrBlank()) {
-                    // 无文字、无 id 的右上角 X 也要有机会进入启发式判断
-                    heuristic(n, text, desc, vid, r, area, screenW, screenH, screenArea, maxAlgoArea)
-                        ?.let(algo::add)
-                } else if (!(ex.isNotEmpty() && Matcher.hitAny(ex, n))) {
-                    // 规则命中已经在 ruleHits 里处理过了——能走到这里说明
-                    // 规则没命中，这里只需要补启发式候选。
-                    heuristic(n, text, desc, vid, r, area, screenW, screenH, screenArea, maxAlgoArea)
-                        ?.let(algo::add)
-                }
+            for (s in snaps) {
+                if (!s.visible) continue
+                if (ex.isNotEmpty() && Matcher.hitAnySnap(ex, s.text, s.desc, s.vid)) continue
+                heuristic(s, screenW, screenH, screenArea, maxAlgoArea)?.let(algo::add)
             }
         }
 
@@ -261,7 +251,7 @@ object SplashScanner {
     )
 
     private fun pageStats(
-        tree: List<AccessibilityNodeInfo>,
+        snaps: List<NodeView>,
         screenW: Int,
         screenH: Int,
         screenArea: Long
@@ -279,27 +269,28 @@ object SplashScanner {
         // 跳过按钮总是广告页上最小的那个方形可点元素。
         var drawSkip: android.graphics.Rect? = null
         var drawSkipArea = Long.MAX_VALUE
+        val bottomBarLine = screenH * 0.80f
 
-        for (n in tree) {
+        for (i in snaps.indices) {
+            val s = snaps[i]
             count++
-            val r = Rect()
-            n.getBoundsInScreen(r)
-            val visible = r.width() > 0 && r.height() > 0
-            if (!visible) continue
-            val area = r.width().toLong() * r.height()
+            if (!s.visible) continue
+            val area = s.area
 
-            if (n.isClickable) clickable++
-            if (n.isScrollable && area > scrollArea) scrollArea = area
+            if (s.clickable) clickable++
+            if (s.scrollable && area > scrollArea) scrollArea = area
 
-            val text = n.text
-            val desc = n.contentDescription
-            val vid = n.viewIdResourceName
+            val text = s.text
+            val desc = s.desc
+            val vid = s.vid
             val hasText = !text.isNullOrBlank() || !desc.isNullOrBlank()
 
             // 广告 SDK 指纹：顺手判，零额外 IPC。短路写法是为了少一次
             // className 读取——绝大多数节点 id 就够判了。
             if (!adFingerprint) {
-                if (AdFingerprint.hit(vid) || AdFingerprint.hit(n.className?.toString())) {
+                if (AdFingerprint.hit(vid) ||
+                    AdFingerprint.hit(runCatching { s.node.className?.toString() }.getOrNull())
+                ) {
                     adFingerprint = true
                 }
             }
@@ -308,13 +299,13 @@ object SplashScanner {
                 textCount++
                 val t = text
                 if (t != null && t.length <= 24) {
-                    if (AD_WORD.containsMatchIn(t)) adSignal = true
-                    if (r.top > screenH * 0.80f && TAB_WORDS.matches(t.trim())) tabHits++
+                    if (hasAdWord(t)) adSignal = true
+                    if (s.top > bottomBarLine && isTabWord(t)) tabHits++
                     // 开屏广告页的强标记：正常内容页不会出现这几句
                     if (!splashMark && DrawSkip.markOf(t)) splashMark = true
                 }
                 val d = desc
-                if (d != null && d.length <= 24 && AD_WORD.containsMatchIn(d)) adSignal = true
+                if (d != null && d.length <= 24 && hasAdWord(d)) adSignal = true
             }
 
             // 广告 SDK 的容器 id / 描述，也是开屏广告的强标记。
@@ -325,12 +316,15 @@ object SplashScanner {
 
             // 纯自绘的「跳过」按钮：可点、但既没文字也没 id 也没描述。
             // 形状判据（圆形/方形 + 小 + 贴边）是唯一能用的线索。
-            if (n.isClickable && !hasText && vid.isNullOrBlank() &&
+            if (s.clickable && !hasText && vid.isNullOrBlank() &&
                 area < drawSkipArea &&
-                DrawSkip.shapeOk(r.width(), r.height(), r.centerX(), r.top, r.bottom, screenW, screenH)
+                DrawSkip.shapeOk(
+                    s.width, s.height, (s.left + s.right) shr 1,
+                    s.top, s.bottom, screenW, screenH
+                )
             ) {
                 drawSkipArea = area
-                drawSkip = android.graphics.Rect(r)
+                drawSkip = s.toRect()
             }
 
             // 诊断：把带文字 / 带 id 的节点原样打出来，用来确认
@@ -338,8 +332,8 @@ object SplashScanner {
             if (DEBUG_NODES && (hasText || !vid.isNullOrBlank())) {
                 Log.d(
                     "AdSkip",
-                    "node t=${text} d=${desc} id=${vid} clk=${n.isClickable} " +
-                        "area=${area} r=${r.top},${r.left},${r.right},${r.bottom}"
+                    "node t=${text} d=${desc} id=${vid} clk=${s.clickable} " +
+                        "area=${area} r=${s.top},${s.left},${s.right},${s.bottom}"
                 )
             }
 
@@ -402,7 +396,7 @@ object SplashScanner {
     }
 
     /**
-     * 规则命中：在已经遍历好的节点树上做本地匹配。
+     * 规则命中：在已经遍历好的节点树（快照）上做本地匹配。
      *
      * 这里不做任何系统检索（findAccessibilityNodeInfosByViewId / ByText），
      * 全部用 Matcher 在本地比对 text / contentDescription / viewIdResourceName。
@@ -413,7 +407,7 @@ object SplashScanner {
      * 而且只遍历一次树——viewId 和文字一起匹配完。
      */
     private fun ruleHits(
-        tree: List<AccessibilityNodeInfo>,
+        snaps: List<NodeView>,
         splash: SplashRule,
         screenW: Int,
         screenH: Int,
@@ -421,20 +415,25 @@ object SplashScanner {
     ): List<Candidate> {
         val kw = splash.kw
         if (kw.isEmpty()) return emptyList()
+        val ex = splash.ex
         val maxRuleArea = (screenArea * 0.22f).toLong()
         val out = ArrayList<Candidate>(4)
-        val r = Rect()
 
-        for (n in tree) {
-            val hit = Matcher.firstHit(kw, n) ?: continue
-            if (splash.ex.isNotEmpty() && Matcher.hitAny(splash.ex, n)) continue
-            val vid = n.viewIdResourceName
-            val label = Access.label(n)
+        for (i in snaps.indices) {
+            val s = snaps[i]
+            val hit = Matcher.firstHitSnap(kw, s.text, s.desc, s.vid) ?: continue
+            if (ex.isNotEmpty() && Matcher.hitAnySnap(ex, s.text, s.desc, s.vid)) continue
+            val vid = s.vid
+            val label = labelOf(s)
             // 安全判断必须吃**完整**文案：label() 会截断到 14 个字，
             // 一旦危险动词被切在 14 字之后，判据就等于瞎了。
-            val txt = runCatching { n.text?.toString() }.getOrNull()
-            val desc = runCatching { n.contentDescription?.toString() }.getOrNull()
-            val full = Access.fullLabel(n)
+            val txt = s.text?.toString()
+            val desc = s.desc?.toString()
+            val full = when {
+                !txt.isNullOrBlank() -> txt
+                !desc.isNullOrBlank() -> desc
+                else -> vid ?: ""
+            }
             // 跳过关闭键的文案一定很短：「跳过 5」「Skip Ad」「关闭广告」。
             // 长文案必然是正文 / 聊天消息 / 标题 / 描述，哪怕里面含 Skip 也不能点。
             // 这是 QQ 误点的直接原因：一条 `[jiangnan57/AdSkipper] Run failed`
@@ -444,8 +443,7 @@ object SplashScanner {
             // 按控件 id 命中的不受此限（id 本身就是广告专用的）。
             val onId = vid != null && hit.hit(vid)
             if (!onId && full.length > 12) continue
-            n.getBoundsInScreen(r)
-            val area = r.width().toLong() * r.height()
+            val area = s.area
             if (area <= 0L || area > maxRuleArea) continue
             // 系统文本检索是「包含」匹配，容易把「关闭评论」「分类」带出来，
             // 这里做一次同样的通用词拦截；含「退出 / 返回 / 书架」的文案
@@ -458,14 +456,12 @@ object SplashScanner {
             if (SafeWords.isUnsafe(txt) || SafeWords.isUnsafe(desc)) continue
             out.add(
                 Candidate(
-                    n,
-                    ruleScore(r, area, screenArea, screenW, screenH, n, hit, vid),
+                    s.node,
+                    ruleScore(s, area, screenArea, screenW, screenH, hit, vid),
                     true, hit.raw, label,
-                    // 必须拷贝：r 是循环外复用的临时对象，直接传引用会让所有
-                    // 候选共享同一个 Rect（值等于最后一个节点的边界）。
-                    // 后果是 rank 的 distinctBy 把所有候选判成同一个位置、
-                    // 只留 1 条，自检面板显示的按钮位置也全是错的。
-                    Rect(r)
+                    // 必须拷贝：快照里的坐标只是四个 int，这里生成独立 Rect
+                    // 交给候选，不会像旧实现那样所有候选共享循环外的临时 Rect。
+                    s.toRect()
                 )
             )
         }
@@ -473,12 +469,11 @@ object SplashScanner {
     }
 
     private fun ruleScore(
-        r: Rect,
+        s: NodeView,
         area: Long,
         screenArea: Long,
         screenW: Int,
         screenH: Int,
-        n: AccessibilityNodeInfo,
         hit: Matcher.Keyword,
         vid: String?
     ): Int {
@@ -486,9 +481,9 @@ object SplashScanner {
         val onId = vid != null && hit.hit(vid)
         if (!onId) score += 40
         score += (area * 400L / screenArea).toInt()
-        score += (r.exactCenterY() / screenH * 120f).toInt()
-        if (r.exactCenterX() < screenW * 0.45f) score += 24
-        if (!n.isClickable) score += 12
+        score += (s.centerY / screenH * 120f).toInt()
+        if (s.centerX < screenW * 0.45f) score += 24
+        if (!s.clickable) score += 12
         return score
     }
 
@@ -497,22 +492,29 @@ object SplashScanner {
             .distinctBy { "${it.rect.left},${it.rect.top},${it.rect.right},${it.rect.bottom}" }
             .take(6)
 
+    private fun labelOf(s: NodeView): String {
+        val t = s.text
+        if (!t.isNullOrBlank()) return t.toString().take(14)
+        val d = s.desc
+        if (!d.isNullOrBlank()) return d.toString().take(14)
+        val v = s.vid
+        if (!v.isNullOrBlank()) return v.substringAfterLast('/')
+        return runCatching { s.node.className?.toString() }.getOrNull()
+            ?.substringAfterLast('.') ?: "节点"
+    }
+
     private fun heuristic(
-        n: AccessibilityNodeInfo,
-        text: CharSequence?,
-        desc: CharSequence?,
-        vid: String?,
-        r: Rect,
-        area: Long,
+        s: NodeView,
         screenW: Int,
         screenH: Int,
         screenArea: Long,
         maxArea: Long
     ): Candidate? {
+        val area = s.area
         if (area < 120L || area > maxArea) return null
 
-        val cx = r.exactCenterX()
-        val cy = r.exactCenterY()
+        val cx = s.centerX
+        val cy = s.centerY
 
         // 开屏广告的关闭/跳过只可能落在两个角：右上角（×）和右下角（跳过）。
         // 评论区、详情页、弹窗的关闭按钮大多在屏幕中部或左上——
@@ -523,14 +525,17 @@ object SplashScanner {
         if (inTopRight && area > screenArea * 0.035f) return null
         if (area > screenArea * 0.05f) return null
 
-        val label = Access.label(n)
+        val text = s.text
+        val desc = s.desc
+        val vid = s.vid
+        val label = labelOf(s)
 
-        val countdown = text != null && COUNTDOWN.matches(text.trim())
+        val countdown = text != null && isCountdown(text.trim())
 
         // 严格判据：文案里带「跳过 / 关闭广告」这类广告专属词
-        val strictClose = (text != null && CLOSE_TOKEN.containsMatchIn(text)) ||
-            (desc != null && CLOSE_TOKEN.containsMatchIn(desc)) ||
-            (vid != null && CLOSE_TOKEN.containsMatchIn(vid))
+        val strictClose = (text != null && hasCloseToken(text)) ||
+            (desc != null && hasCloseToken(desc)) ||
+            (vid != null && hasCloseToken(vid))
 
         // 宽松判据：只在右上角成立的「× 图形 / 关闭描述」。
         // 开屏广告里很常见「只有一个 ✕ 图标、描述是关闭」，这类按钮必须留一条路，
@@ -539,7 +544,7 @@ object SplashScanner {
         val textStr = text?.toString()?.trim()
         val descStr = desc?.toString()?.trim()
         val softClose = inTopRight && (
-            (textStr != null && CLOSE_GLYPH.matches(textStr)) ||
+            (textStr != null && isCloseGlyph(textStr)) ||
                 textStr == "关闭" ||
                 descStr == "关闭" ||
                 descStr.equals("close", ignoreCase = true)
@@ -567,14 +572,76 @@ object SplashScanner {
         if (cx > screenW * 0.72f) score -= 25
         // 左上角的「返回」和右下角的「跳过」长得像，位置分要拉开
         if (cy > screenH * 0.70f) score -= 15
-        if (!n.isClickable && !Access.hasClickableAncestor(n, recyclePath = false)) score += 150
+        if (!s.clickable && !Access.hasClickableAncestor(s.node, recyclePath = false)) score += 150
 
         val reason = when {
             closeWord -> "跳过词"
             countdown -> "倒计时"
             else -> REASON_X
         }
-        return Candidate(n, score, false, reason, label, r)
+        return Candidate(s.node, score, false, reason, label, s.toRect())
+    }
+
+    // ------------------------------------------------------------ 文本判据（零正则）
+
+    /** 等价于 `(?i)\bAD\b|广告|推广|赞助|sponsor` */
+    private fun hasAdWord(cs: CharSequence): Boolean {
+        for (i in AD_SUB.indices) if (cs.contains(AD_SUB[i])) return true
+        if (cs.contains("sponsor", ignoreCase = true)) return true
+        var i = 0
+        val last = cs.length - 2
+        while (i <= last) {
+            if ((cs[i] == 'a' || cs[i] == 'A') && (cs[i + 1] == 'd' || cs[i + 1] == 'D')) {
+                val beforeOk = i == 0 || !isAsciiWordChar(cs[i - 1])
+                val afterOk = i + 2 >= cs.length || !isAsciiWordChar(cs[i + 2])
+                if (beforeOk && afterOk) return true
+            }
+            i++
+        }
+        return false
+    }
+
+    /** Java 正则默认 \b 认的是 ASCII 词字符 */
+    private fun isAsciiWordChar(c: Char): Boolean =
+        (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
+
+    /** 等价于 `^\d{1,2}\s*[sS秒]?$`（入参已 trim） */
+    private fun isCountdown(cs: CharSequence): Boolean {
+        var i = 0
+        var digits = 0
+        while (i < cs.length && cs[i] in '0'..'9') {
+            digits++
+            i++
+        }
+        if (digits < 1 || digits > 2) return false
+        while (i < cs.length && cs[i].isWhitespace()) i++
+        if (i < cs.length) {
+            val c = cs[i]
+            if (c != 's' && c != 'S' && c != '秒') return false
+            i++
+        }
+        return i == cs.length
+    }
+
+    /** 等价于 `^[×✕✖✗xX✘]+$` */
+    private fun isCloseGlyph(s: String): Boolean {
+        if (s.isEmpty()) return false
+        for (i in s.indices) if (CLOSE_GLYPHS.indexOf(s[i]) < 0) return false
+        return true
+    }
+
+    /** 等价于 `(?i)skip|dismiss|跳过|关闭广告|关闭开屏` */
+    private fun hasCloseToken(cs: CharSequence): Boolean {
+        for (i in CLOSE_SUB.indices) if (cs.contains(CLOSE_SUB[i])) return true
+        return cs.contains("skip", ignoreCase = true) || cs.contains("dismiss", ignoreCase = true)
+    }
+
+    /** 底部导航词：trim 后整词相等 */
+    private fun isTabWord(cs: CharSequence): Boolean {
+        val t = cs.trim()
+        if (t.length !in 2..4) return false
+        for (i in TAB_WORDS) if (t.contentEquals(i)) return true
+        return false
     }
 
     private fun elapsed(t0: Long): Long = (System.nanoTime() - t0) / 1_000_000L

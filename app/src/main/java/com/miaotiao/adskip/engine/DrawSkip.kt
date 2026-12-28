@@ -33,7 +33,7 @@ object DrawSkip {
      * 故意收得很窄：只收广告 SDK 的模板文案，不收「跳过」本身
      * （内容页上也有「跳过教程」），也不收「广告」（信息流里到处都是）。
      */
-    private val MARK = Regex("""向上滑动|跳转至详情页|点击到落地页|滑动查看详情""")
+    private val MARK = arrayOf("向上滑动", "跳转至详情页", "点击到落地页", "滑动查看详情")
 
     /** 广告 SDK 的容器 id。穿山甲用 `id_splash_bottom_logo` 这类命名 */
     fun markOfId(vid: String?): Boolean =
@@ -46,10 +46,11 @@ object DrawSkip {
             desc.contains("AdView", ignoreCase = true)
     }
 
-    /** 开屏模板的引导文案 */
+    /** 开屏模板的引导文案。改用子串查找，避免每个节点跑一次正则 */
     fun markOf(text: CharSequence?): Boolean {
         if (text.isNullOrBlank() || text.length > 24) return false
-        return MARK.containsMatchIn(text)
+        for (i in MARK.indices) if (text.contains(MARK[i])) return true
+        return false
     }
 
     /**

@@ -104,9 +104,13 @@ object AppLists {
 
     fun isBrowser(pkg: String): Boolean {
         if (pkg in BROWSERS) return true
-        val lower = pkg.lowercase()
-        return BROWSER_HINTS.any { lower.contains(it) }
+        // ignoreCase 查找，不再每个事件都 pkg.lowercase() 造一个新字符串
+        return BROWSER_HINTS.any { pkg.contains(it, ignoreCase = true) }
     }
+
+    /** pkg 是不是 base 的子包（等价于 pkg.startsWith("$base.")，且不分配字符串） */
+    private fun inPkgPrefix(pkg: String, base: String): Boolean =
+        pkg.length > base.length && pkg[base.length] == '.' && pkg.startsWith(base)
 
     /**
      * 应用商店。
@@ -138,7 +142,7 @@ object AppLists {
     )
 
     fun isStore(pkg: String): Boolean =
-        pkg in STORES || STORES.any { pkg.startsWith("$it.") }
+        pkg in STORES || STORES.any { inPkgPrefix(pkg, it) }
 
     /**
      * 系统 UI 容器：安装器 / 权限弹窗 / 分享面板 / 文件选择器 / 系统设置。
@@ -185,7 +189,7 @@ object AppLists {
     )
 
     fun isSystemUi(pkg: String): Boolean =
-        pkg in SYSTEM_UI || SYSTEM_UI.any { pkg.startsWith("$it.") }
+        pkg in SYSTEM_UI || SYSTEM_UI.any { inPkgPrefix(pkg, it) }
 
     /**
      * 惰性包：不是 App、没有开屏广告、界面上却全是「关闭 / 更多 / 分享」这类
@@ -378,11 +382,10 @@ object AppLists {
      */
     fun isShell(pkg: String): Boolean {
         if (pkg in SHELL || pkg in runtimeShell) return true
-        val lower = pkg.lowercase()
-        // 前缀匹配兜住 "com.miui.home.xxx" 这类子包
-        if (SHELL.any { pkg.startsWith("$it.") }) return true
-        if (runtimeShell.any { pkg.startsWith("$it.") }) return true
-        return SHELL_HINTS.any { lower.contains(it) }
+        // 前缀匹配兜住 "com.miui.home.xxx" 这类子包（不拼字符串、不 lowercase）
+        if (SHELL.any { inPkgPrefix(pkg, it) }) return true
+        if (runtimeShell.any { inPkgPrefix(pkg, it) }) return true
+        return SHELL_HINTS.any { pkg.contains(it, ignoreCase = true) }
     }
 
     /**
@@ -430,7 +433,7 @@ object AppLists {
             AppRole.CONTENT -> isContentApp(pkg)
             AppRole.USER_DRIVEN -> pkg in USER_DRIVEN
             AppRole.AD_PRONE -> pkg in AD_PRONE
-            AppRole.INERT -> pkg in INERT || INERT.any { pkg.startsWith("$it.") }
+            AppRole.INERT -> pkg in INERT || INERT.any { inPkgPrefix(pkg, it) }
         }
     }
 
@@ -441,7 +444,7 @@ object AppLists {
      * 「包名 + 子包」一致，放在这里是为了让「哪些包算命中」只有一种写法。
      */
     fun isUserBlocked(pkg: String, list: Collection<String>): Boolean =
-        list.any { pkg == it || pkg.startsWith("$it.") }
+        list.any { pkg == it || inPkgPrefix(pkg, it) }
 
     /**
      * 「用户自己点开的 App」。
@@ -584,5 +587,5 @@ object AppLists {
 
     /** 是不是「内容型 App」（用户点进去是想看，回退代价高） */
     fun isContentApp(pkg: String): Boolean =
-        pkg in CONTENT_APPS || CONTENT_APPS.any { pkg.startsWith("$it.") }
+        pkg in CONTENT_APPS || CONTENT_APPS.any { inPkgPrefix(pkg, it) }
 }

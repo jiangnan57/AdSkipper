@@ -24,11 +24,21 @@ object Matcher {
 
     /** 单个条件，例如 "+跳过" 里的 "+" 和 "跳过" */
     class Pred(val op: Char, val text: String) {
+        /**
+         * 是否纯英文关键词，编译期算一次。
+         *
+         * 以前在 [test] 里每次匹配都跑一遍正则 `ASCII_WORD.matches(text)`——
+         * 每个节点 × 每个关键词 × 每个属性都要新建一次 Matcher，是整条
+         * 扫描链里最贵的一笔固定开销。而 text 在 Pred 生命周期内不变，
+         * 本来只需要判一次。
+         */
+        private val asciiWord: Boolean = ASCII_WORD.matches(text)
+
         fun test(s: CharSequence): Boolean = when (op) {
             '+' -> s.startsWith(text)
             '-' -> s.endsWith(text)
             '=' -> s.contentEquals(text)
-            else -> (if (ASCII_WORD.matches(text)) containsWord(s, text) else s.contains(text)) ||
+            else -> (if (asciiWord) containsWord(s, text) else s.contains(text)) ||
                 looseContains(s, text)
         }
     }
@@ -169,6 +179,49 @@ object Matcher {
             if (v != null && k.hit(v)) return k
         }
         return null
+    }
+
+    // ---------------------------------------------------------- 属性快照版（热路径用）
+    //
+    // 扫描器现在先把每个节点的 text / desc / viewId 各读一次存成 NodeView，
+    // 规则匹配直接吃这三个字段：不再「每条规则再问一遍节点要属性」。
+    // AccessibilityNodeInfo 的属性读取虽然是本地字段，但它是 JNI 调用，
+    // 节点数 × 关键词数 × 规则数叠起来就是实打实的毫秒。
+
+    fun hitSnap(keyword: Keyword, text: CharSequence?, desc: CharSequence?, vid: String?): Boolean {
+        if (text != null && keyword.hit(text)) return true
+        if (desc != null && keyword.hit(desc)) return true
+        return vid != null && keyword.hit(vid)
+    }
+
+    fun firstHitSnap(
+        kws: List<Keyword>,
+        text: CharSequence?,
+        desc: CharSequence?,
+        vid: String?
+    ): Keyword? {
+        for (i in kws.indices) {
+            val k = kws[i]
+            if (text != null && k.hit(text)) return k
+            if (desc != null && k.hit(desc)) return k
+            if (vid != null && k.hit(vid)) return k
+        }
+        return null
+    }
+
+    fun hitAnySnap(
+        kws: List<Keyword>,
+        text: CharSequence?,
+        desc: CharSequence?,
+        vid: String?
+    ): Boolean {
+        for (i in kws.indices) {
+            val k = kws[i]
+            if (text != null && k.hit(text)) return true
+            if (desc != null && k.hit(desc)) return true
+            if (vid != null && k.hit(vid)) return true
+        }
+        return false
     }
 
     fun hitAnyString(kws: List<Keyword>, s: CharSequence?): Boolean {

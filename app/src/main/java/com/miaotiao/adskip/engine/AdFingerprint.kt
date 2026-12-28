@@ -38,14 +38,19 @@ object AdFingerprint {
     )
 
     /**
-     * 已知广告控件的 id 前缀。
+     * 已知广告控件的 id 片段。
      *
      * 前面必须是 `/`、`:`、`.` 或字符串开头 —— viewIdResourceName 的形态是
      * `com.foo:id/tt_splash_skip` 或 `com.foo/.ui.Splash: id/ksad_skip`。
      * 加了这个边界，`download_btn` 里的 `load_` 不会被误判。
+     *
+     * 这里手写扫描而不是用正则：pageStats 对每个节点的 viewId 都要调一次，
+     * 而绝大多数节点都不是广告 id —— 正则在「不命中」路径上要新建 Matcher、
+     * 跑完整套引擎，是扫描里最不划算的一笔。手写只做带边界的 regionMatches，
+     * 语义等价于 `(?i)(^|[/:.])(tt_splash|ksad|gdt_|pangle_|csj_|bd_ad|mimo_)`。
      */
-    private val ID_RE = Regex(
-        "(?i)(^|[/:.])(tt_splash|ksad|gdt_|pangle_|csj_|bd_ad|mimo_)"
+    private val ID_TOKENS = arrayOf(
+        "tt_splash", "ksad", "gdt_", "pangle_", "csj_", "bd_ad", "mimo_"
     )
 
     /**
@@ -58,7 +63,17 @@ object AdFingerprint {
         for (p in SDK_PREFIX) {
             if (s.startsWith(p) || s.contains(".$p.") || s.contains(":$p")) return true
         }
-        return ID_RE.containsMatchIn(s)
+        for (i in s.indices) {
+            // 只看合法边界位置，后面的 token 必须紧跟在这里
+            if (i > 0) {
+                val c = s[i - 1]
+                if (c != '/' && c != ':' && c != '.') continue
+            }
+            for (t in ID_TOKENS) {
+                if (s.regionMatches(i, t, 0, t.length, ignoreCase = true)) return true
+            }
+        }
+        return false
     }
 
     /**

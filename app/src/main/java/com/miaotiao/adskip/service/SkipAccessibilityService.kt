@@ -28,6 +28,7 @@ import com.miaotiao.adskip.engine.Access
 import com.miaotiao.adskip.engine.AppRule
 import com.miaotiao.adskip.engine.InputTrace
 import com.miaotiao.adskip.engine.Matcher
+import com.miaotiao.adskip.engine.NodeView
 import com.miaotiao.adskip.engine.PopupTeacher
 import com.miaotiao.adskip.engine.RuleSet
 import com.miaotiao.adskip.engine.ShakeDetector
@@ -169,6 +170,21 @@ class SkipAccessibilityService : AccessibilityService() {
          * 而单次只读一个窗口的包名（约 1~3ms），CPU 占用可以忽略。
          */
         private const val POLL_FAST_MS = 700L
+
+        /** 超过这么久没有任何内容类事件，视为页面静止（弹窗扫描降频） */
+        private const val POPUP_IDLE_MS = 1_500L
+
+        /**
+         * 页面静止时的弹窗扫描间隔。
+         *
+         * 抖音 / 淘宝 / 美团这些有弹窗规则的 App 会一直停在台前看内容，
+         * 每 400ms 整树遍历一次是实打实的耗电；而弹窗不会 0.8 秒就消失。
+         * 一旦有内容事件（窗口内容变化 / 窗口列表变化）立刻回到 400ms。
+         */
+        private const val POPUP_IDLE_GAP_MS = 1_200L
+
+        /** 页面有变化时的弹窗扫描间隔（原值） */
+        private const val POPUP_ACTIVE_GAP_MS = 400L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -241,6 +257,10 @@ class SkipAccessibilityService : AccessibilityService() {
     private val popupBusy = AtomicBoolean(false)
     private var lastPopupAt = 0L
 
+    /** 最近一次内容类事件（WINDOW_CONTENT_CHANGED / WINDOWS_CHANGED）的时刻 */
+    @Volatile
+    private var lastContentEventAt = 0L
+
     private var coordTapped = false
 
     /**
@@ -257,6 +277,18 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 扫描线程写、主线程读（stopWatch 判断要不要记「看到广告页但没跳过」），必须 volatile */
     @Volatile
     private var watchHit = false
+
+    /**
+     * 本轮监测里是否已经看到过正常内容页。
+     *
+     * 看到内容页说明 App 已经渲染完主界面，开屏阶段过去了；但监测窗口
+     * 还要持续到 deadline（防跳转要用「仍在开屏」这个状态）。以前这段时间
+     * 仍按 130ms 一轮的频率扫整棵树，而内容页动辄 400~500 个节点、单轮
+     * 150~400ms —— 扫描线程基本 100% 满载，白耗电还抢前台 App 的 CPU。
+     * 现在一旦看到内容页就降频到约 1 秒一轮，同时停掉整树启发式；
+     * 真有延迟弹出来的广告页，1 秒内照样能抓到。
+     */
+    private var watchSawContent = false
 
     /**
      * 这一轮监测里有没有真的出现过「开屏广告页」。
@@ -800,7 +832,10 @@ class SkipAccessibilityService : AccessibilityService() {
         val e = event ?: return
         val pkg = e.packageName?.toString() ?: return
         lastEventAt = SystemClock.elapsedRealtime()
-        Log.d(TAG, "evt type=${e.eventType} pkg=$pkg cls=${e.className}")
+        // className 在这个函数里最多要用三次（日志 / 防跳转 / 入口证据），
+        // toString 只做一次。事件量很大，能省一笔是一笔。
+        val cls = e.className?.toString()
+        Log.d(TAG, "evt type=${e.eventType} pkg=$pkg cls=$cls")
         if (pkg.isEmpty() || pkg == packageName) return
         if (!Prefs.masterEnabled) return
 
@@ -815,12 +850,12 @@ class SkipAccessibilityService : AccessibilityService() {
                     // className 也一起传：systemui 的「最近任务 / 通知栏」
                     // 是用户自己切 App 的地方，要清空来源；而状态栏上弹出的
                     // 通知不是。两者只能靠类名分开（见 GuardDecision.isUserSurface）。
-                    JumpGuard.onForeground(pkg, cold, this, e.className?.toString())
+                    JumpGuard.onForeground(pkg, cold, this, cls)
                 }
                 // systemui 只走上面那次「用户切页」判断，不参与监测与来源维护。
                 if (pkg == "com.android.systemui") return
                 // v1.5 实验：入口证据只记日志，不参与判定
-                if (Prefs.expEntry) noteEntry(pkg, e.className?.toString())
+                if (Prefs.expEntry) noteEntry(pkg, cls)
                 onForegroundChanged(pkg, cold)
             }
 
@@ -833,6 +868,7 @@ class SkipAccessibilityService : AccessibilityService() {
 
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                lastContentEventAt = SystemClock.uptimeMillis()
                 if (watching && pkg == watchPkg) {
                     // 界面刚发生变化，立刻扫一次，不等下一个轮询周期
                     requestScan(0L)
@@ -1203,6 +1239,7 @@ class SkipAccessibilityService : AccessibilityService() {
         watchScans = 0
         watchCost = 0L
         watchHit = false
+        watchSawContent = false
         sawAdPage = false
         heurClicks = 0
         rootFailLogged = false
@@ -1285,8 +1322,14 @@ class SkipAccessibilityService : AccessibilityService() {
                 // 上一轮如果卡了很久（>800ms，多半是撞上 WebView 渲染时
                 // 系统侧无障碍 IPC 被挂起），那渲染此刻应该刚结束——
                 // 立刻再扫一轮，别再等一个轮询间隔，把命中时机抢回来。
-                val nextDelay = if (lastScanMs >= 800L) 0L
-                else if (elapsed > 1600L) iv * 2 else iv
+                // 但已经看到内容页就不再抢：那是大页面本身慢，连扫两轮
+                // 只会把扫描线程焊死，等降频后的下一轮就够了。
+                val nextDelay = when {
+                    watchSawContent -> maxOf(iv * 8, 900L)
+                    lastScanMs >= 800L -> 0L
+                    elapsed > 1600L -> iv * 2
+                    else -> iv
+                }
                 requestScan(nextDelay)
             }
         }, delay.coerceAtLeast(0L))
@@ -1399,7 +1442,8 @@ class SkipAccessibilityService : AccessibilityService() {
         // 不会点。所以按 500ms 节流全扫，代价可以忽略，收益是广告
         // 无论什么时候出现都能在半秒内被抓到。
         val sinceFull = now - lastFullScanAt
-        val fullScan = allowHeuristic || watchScans < 3 || sinceFull >= FULL_SCAN_GAP_MS
+        val fullScan = !watchSawContent &&
+            (allowHeuristic || watchScans < 3 || sinceFull >= FULL_SCAN_GAP_MS)
         if (fullScan) lastFullScanAt = now
 
         val dm = resources.displayMetrics
@@ -1441,7 +1485,10 @@ class SkipAccessibilityService : AccessibilityService() {
         // 扫到的是「正常内容页」（有列表 / 频道栏 / 文字密集 / 可点元素多），
         // 说明这个 App 的开屏阶段已经过去。之后它再跳电商/商店，是用户自己点的，
         // 不该按返回。判定逻辑见 JumpGuard.noteContentPage。
-        if (hit == null && result.contentPage) JumpGuard.noteContentPage(pkg)
+        if (hit == null && result.contentPage) {
+            JumpGuard.noteContentPage(pkg)
+            watchSawContent = true
+        }
         // 广告 SDK 指纹：只记 8 秒，给 JumpGuard 划分证据档位用（v1.4.0）。
         // 即便这一轮没命中跳过按钮也要报 —— 指纹说的是「屏幕上有广告」，
         // 和「找没找到跳过按钮」是两件事。
@@ -1576,7 +1623,10 @@ class SkipAccessibilityService : AccessibilityService() {
         val app = rules?.apps?.get(pkg) ?: return
         if (app.popups.isEmpty()) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastPopupAt < 400L) return
+        // 页面静止时降频，有内容事件立即恢复；见 POPUP_IDLE_GAP_MS 的注释
+        val idle = now - lastContentEventAt > POPUP_IDLE_MS
+        val gap = if (idle) POPUP_IDLE_GAP_MS else POPUP_ACTIVE_GAP_MS
+        if (now - lastPopupAt < gap) return
         if (!popupBusy.compareAndSet(false, true)) return
         lastPopupAt = now
 
@@ -1620,17 +1670,36 @@ class SkipAccessibilityService : AccessibilityService() {
         // 匹配，既不会阻塞，也天然支持 + / - / = / & 这些复杂条件
         // （系统子串检索反而只支持纯文本，复杂条件以前只能退化成整树遍历）。
         val tree = Access.walk(root, Access.MAX_NODES)
+        // 节点属性只读一次：规则里每条 when / action 都要扫整棵树，
+        // 旧写法是每扫一遍就重新问节点要 text / desc / viewId（JNI 调用）。
+        val views = NodeView.of(tree)
 
-        fun matches(keyword: Matcher.Keyword): Boolean =
-            tree.any { Matcher.hit(keyword, it) }
+        // 同一次扫描里同一个关键词的结果缓存起来：
+        // 多条规则经常共用「关闭」「我知道了」这类词，没必要各扫一遍整棵树。
+        // 值为命中节点的下标（升序，和树遍历顺序一致）。
+        val hitCache = HashMap<String, IntArray>(8)
+        fun hitIndices(kw: Matcher.Keyword): IntArray = hitCache.getOrPut(kw.raw) {
+            var out = IntArray(16)
+            var cnt = 0
+            for (i in views.indices) {
+                val v = views[i]
+                if (Matcher.hitSnap(kw, v.text, v.desc, v.vid)) {
+                    if (cnt == out.size) out = out.copyOf(cnt * 2)
+                    out[cnt++] = i
+                }
+            }
+            if (cnt == out.size) out else out.copyOf(cnt)
+        }
 
         try {
+            val screenArea =
+                resources.displayMetrics.widthPixels.toLong() * resources.displayMetrics.heightPixels
             for (rule in app.popups) {
                 if (rule.whenKw.isEmpty() || (rule.actionKw.isEmpty() && !rule.globalBack)) continue
                 val key = "popup:${app.pkg}:${rule.whenAll.joinToString("&")}"
                 val last = clickedAt[key] ?: 0L
                 if (now - last < rule.cooldownMs) continue
-                val whenOk = rule.whenKw.all(::matches)
+                val whenOk = rule.whenKw.all { hitIndices(it).isNotEmpty() }
                 // 只在命中时记一条：轮询兜底会让这个方法每秒跑好几次，
                 // 不命中的情况记下来只会刷屏。
                 if (whenOk) {
@@ -1648,16 +1717,22 @@ class SkipAccessibilityService : AccessibilityService() {
                 }
 
                 var clicked = false
-                val screenArea =
-                    resources.displayMetrics.widthPixels.toLong() * resources.displayMetrics.heightPixels
                 for (keyword in rule.actionKw) {
-                    val candidates = tree.filter { Matcher.hit(keyword, it) }
+                    val idx = hitIndices(keyword)
+                    if (idx.isEmpty()) continue
                     // 优先点可点击的那个；都没有就点第一个（文案匹配到的）
-                    val target = candidates.firstOrNull { it.isClickable }
-                        ?: candidates.firstOrNull()
-                    // recyclePath=false：祖先节点也在 tree 里，交给 finally 统一释放，
+                    var target: NodeView? = null
+                    for (k in idx.indices) {
+                        val v = views[idx[k]]
+                        if (v.clickable) {
+                            target = v
+                            break
+                        }
+                    }
+                    val t = target ?: views[idx[0]]
+                    // recyclePath=false：祖先节点也在树里，交给 finally 统一释放，
                     // 否则同一轮里后面的规则会读到已回收的节点
-                    if (target != null) clicked = Access.click(this, target, screenArea, recyclePath = false)
+                    if (Access.click(this, t.node, screenArea, recyclePath = false)) clicked = true
                     if (clicked) {
                         // 关弹窗也是一次「我们点的」。这一处原来漏了，
                         // 后果是每关一个弹窗就造出一个假用户点击，
