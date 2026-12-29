@@ -170,6 +170,18 @@ object JumpGuard {
     private var launcherPkg: String? = null
 
     /**
+     * 首帧不是 Activity 时暂存原始跳转，等同一包的真实 Activity 到来后补判。
+     * 不能只存类名：此时 origin 已经切到目的地，必须保留最初的来源快照。
+     */
+    private data class PendingEntry(
+        val context: GuardDecision.Context,
+        val createdAt: Long
+    )
+
+    private var pendingEntry: PendingEntry? = null
+    private const val ENTRY_RESOLVE_MS = 2_000L
+
+    /**
      * 重复拦截熔断器。
      *
      * 1 分钟内同一个目的地被拦到第 3 次，就认定用户确实想进去，
@@ -193,14 +205,6 @@ object JumpGuard {
     private var cachedList: List<String> = emptyList()
 
     /**
-     * 分享 / 转发类入口（不当作广告 deeplink 拦）。
-     *
-     * 微信收到分享时走的是 ShareTransparentActivity 这类透明中转页，
-     * 从名字到行为和广告 scheme 无关。
-     */
-    private val SHARE_ENTRY = Regex("(?i)share|sendto|forward")
-
-    /**
      * 这次进目标 App，走的是不是「非 launcher 入口」（deeplink / scheme）。
      *
      * 桌面点图标、任务列表点回来 → launcher Activity；
@@ -215,25 +219,40 @@ object JumpGuard {
      * 2. 分享 / 转发类入口不算。
      * 3. 拿不到 launcher class 时返回 false = 不知道，不能凭「猜不出来」去拦。
      */
-    private fun isNonLauncherEntry(
+    private fun classifyEntry(
         service: SkipAccessibilityService,
         pkg: String,
-        cls: String
-    ): Boolean = runCatching {
-        val full = if (cls.startsWith(".")) pkg + cls else cls
-        // 类名里的 Java 包不一定等于应用包名（支付宝的入口在 com.alipay.mobile.quinox 下），
-        // 所以不能按前缀过滤；「是不是 Activity」交给 PackageManager 判断。
-        if (SHARE_ENTRY.containsMatchIn(full)) return false
-        val launch = service.packageManager.getLaunchIntentForPackage(pkg)
-            ?.component?.className ?: return false
-        if (launch == full) return false
-        // 部分 ROM 给的是相对类名（`.MainActivity`），两端对齐再比
-        if (launch.endsWith(full) || full.endsWith(launch)) return false
-        // 必须真的是这个包里登记过的 Activity；对话框/View 的类名
-        // （android.widget.FrameLayout、com.tencent.mm.ui.widget.dialog.u3）在这里就断了
-        service.packageManager.getActivityInfo(android.content.ComponentName(pkg, full), 0)
-        true
-    }.getOrDefault(false)
+        cls: String?
+    ): GuardDecision.EntryKind {
+        if (cls.isNullOrBlank()) return GuardDecision.EntryKind.UNKNOWN
+        val full = GuardDecision.normalizeEntryClass(pkg, cls)
+        // 分享/转发是明确用户动作，不需要等后续事件，也不进入广告 deeplink 分支。
+        if (GuardDecision.isShareEntryClass(full)) return GuardDecision.EntryKind.LAUNCHER
+        return runCatching {
+            val launch = service.packageManager.getLaunchIntentForPackage(pkg)
+                ?.component?.className ?: return GuardDecision.EntryKind.UNKNOWN
+            val launchFull = GuardDecision.normalizeEntryClass(pkg, launch)
+            // 必须先确认当前类确实是这个包登记过的 Activity。FrameLayout、
+            // 微信 dialog 等窗口类名在这里返回 UNKNOWN，而不是被误判为 deeplink。
+            service.packageManager.getActivityInfo(android.content.ComponentName(pkg, full), 0)
+            if (launchFull == full) GuardDecision.EntryKind.LAUNCHER
+            else GuardDecision.EntryKind.DEEPLINK
+        }.getOrDefault(GuardDecision.EntryKind.UNKNOWN)
+    }
+
+    /**
+     * 只有这条入口有本机「无输入、延迟自动拉起」的明确证据，可以不看当前广告指纹。
+     * 其它 scheme 必须另有当前广告页证据，避免把支付、授权、分享一概当广告。
+     */
+    private fun isKnownAdScheme(pkg: String, cls: String?): Boolean {
+        if (cls.isNullOrBlank() || pkg != "com.eg.android.AlipayGphone") return false
+        return GuardDecision.normalizeEntryClass(pkg, cls) ==
+            "com.alipay.mobile.quinox.SchemeLauncherActivity"
+    }
+
+    /** 只有这些操作面产生的跨包点击，才可否决一次 deeplink 拦截。 */
+    private fun isTrustedInputSurface(pkg: String): Boolean =
+        pkg == "com.android.systemui" || AppLists.isShell(pkg) || AppLists.isSystemUi(pkg)
 
     /**
      * 前台 App 变了。
@@ -253,6 +272,8 @@ object JumpGuard {
         service: SkipAccessibilityService,
         className: String? = null
     ) {
+        // 用户已经切到别的界面时，作废旧落地页尚未执行的延迟返回/HOME。
+        service.noteRecoveryForeground(pkg)
         if (!Prefs.guardJump) return
         val now = SystemClock.uptimeMillis()
 
@@ -324,21 +345,29 @@ object JumpGuard {
             return
         }
 
-        // 同一个 App 内部切 Activity（个人主页、详情页、评论区）：
-        // 包名没变 = 不是一次跳转，压根不该进判定。
-        // 「番茄小说打开个人主页时回退」就是被这一条挡住的。
-        val changed = pkg != lastRealPkg
+        // 同一个 App 内部切 Activity 通常不是跳转；唯一例外是首帧入口未知，
+        // 现在等到了真实 Activity，需要用最初保存的来源上下文补判。
+        val packageChanged = pkg != lastRealPkg
         lastRealPkg = pkg
-        if (!changed) {
-            // 这一条也要留日志。用户反馈「莫名其妙被弹回去」时，
-            // 得能区分「判定为 KEEP」和「压根没进判定」——
-            // 否则日志里一片空白，根本看不出发生过什么。
+        val pending = pendingEntry
+        val resolvingEntry = !packageChanged && pending != null &&
+            pending.context.destPkg == pkg && now >= pending.createdAt &&
+            now - pending.createdAt <= ENTRY_RESOLVE_MS && !className.isNullOrBlank()
+        if (packageChanged) pendingEntry = null
+        if (!packageChanged && !resolvingEntry) {
+            if (pending != null && pending.context.destPkg == pkg &&
+                now - pending.createdAt > ENTRY_RESOLVE_MS
+            ) {
+                pendingEntry = null
+                android.util.Log.d("AdSkip", "guard entry-timeout pkg=$pkg 入口超过补判窗口，保持放行")
+            }
             android.util.Log.d(
                 "AdSkip",
                 "guard skip pkg=$pkg 同一应用内切换，不参与跳转判定"
             )
             return
         }
+        val changed = true
 
         // ---- 回访：刚拦完又自己回来了？----
         //
@@ -374,8 +403,10 @@ object JumpGuard {
         //
         // 所以检测到 A→B→A 的往返就整体退出判定，什么都不动。
         // 漏拦的代价是广告多显示两秒，误拦的代价是用户正在看的内容没了。
-        flipHistory.addLast(GuardDecision.ForegroundSample(pkg, now))
-        while (flipHistory.size > 8) flipHistory.removeFirst()
+        if (packageChanged) {
+            flipHistory.addLast(GuardDecision.ForegroundSample(pkg, now))
+            while (flipHistory.size > 8) flipHistory.removeFirst()
+        }
         if (GuardDecision.isMultiWindow(flipHistory.toList(), now)) {
             if (now - lastMultiWindowLogAt > 3_000L) {
                 lastMultiWindowLogAt = now
@@ -405,11 +436,12 @@ object JumpGuard {
         // 旧代码在这里犯了一个更隐蔽的错：先更新 origin，再拿 origin 判定，
         // 于是 origin 变成了目的地自己，dt 永远算成 -1。
         // 正确顺序是：快照 → 判定 → 再把来源换成当前前台。
-        val origin = originPkg
-        val originAtSnapshot = originAt
-        val originColdSnapshot = originCold
-        val originSettledSnapshot = originSettled
-        val originWatchedSnapshot = originWatched
+        val saved = if (resolvingEntry) pending?.context else null
+        val origin = saved?.originPkg ?: originPkg
+        val originAtSnapshot = if (saved != null) now - saved.dtMs else originAt
+        val originColdSnapshot = saved?.originCold ?: originCold
+        val originSettledSnapshot = saved?.originSettled ?: originSettled
+        val originWatchedSnapshot = saved?.originShowingSplash ?: originWatched
 
         val isStore = isStore(pkg)
         val isBrowser = AppLists.isBrowser(pkg)
@@ -418,34 +450,45 @@ object JumpGuard {
         val isCustom = isInUserBlocklist(pkg)
         val destIsUserDriven = pkg in AppLists.USER_DRIVEN
 
-        val dt = if (origin != null && origin != pkg) now - originAtSnapshot else -1L
+        val dt = saved?.dtMs ?: if (origin != null && origin != pkg) now - originAtSnapshot else -1L
 
         // 用户输入：只有「刚才就是在来源里点的」才算数。
         // InputTrace 是全局最后一次点击，可能属于别的 App —— 必须比包名，
         // 否则「在微信里点了一下，两秒后番茄小说的广告跳淘宝」会被放过。
         val tap = InputTrace.last()
-        val inputAgo = if (tap != null && origin != null && tap.pkg == origin) {
+        val inputAgo = saved?.userInputAgoMs ?: if (tap != null && origin != null && tap.pkg == origin) {
             (now - tap.at).coerceAtLeast(0L)
         } else {
             Long.MAX_VALUE
         }
-        val adSeen = origin != null && adSeenPkg == origin && now - adSeenAt <= AD_SEEN_TTL_MS
+        val adSeen = saved?.originAdSeenRecently ?:
+            (origin != null && adSeenPkg == origin && now - adSeenAt <= AD_SEEN_TTL_MS)
 
-        // 「用户刚刚在任何地方点过」：分享面板、通知栏、小窗侧边栏的点击
-        // 都不落在来源包名下，deeplink 判定必须看这一条（v1.10.1 误拦修复）
-        val anyInputAgo = if (tap != null) (now - tap.at).coerceAtLeast(0L) else Long.MAX_VALUE
+        val anyInputAgo = saved?.anyUserInputAgoMs ?:
+            if (tap != null) (now - tap.at).coerceAtLeast(0L) else Long.MAX_VALUE
+        val anyInputTrusted = saved?.anyUserInputTrusted ?:
+            (tap != null && isTrustedInputSurface(tap.pkg))
 
-        // 目的地是不是被 deeplink / scheme 拉起来的（而不是用户点图标）。
-        // 只对「用户主动打开的 App」算：它们是唯一会被 ② 一刀切放过的目的地，
-        // 而广告恰好最爱用 scheme 把它们拉起来（实测 番茄广告页 →
-        // 支付宝 SchemeLauncherActivity）。
-        val destEntryIsDeeplink = destIsUserDriven && !className.isNullOrBlank() &&
-            isNonLauncherEntry(service, pkg, className)
-        if (destEntryIsDeeplink) {
-            android.util.Log.d("AdSkip", "guard deeplink dest=$pkg cls=$className 入口不是 launcher Activity")
+        // 三态识别：非 Activity/查询失败是 UNKNOWN，不再伪装成 launcher。
+        // 轮询路径也会带 root 的 className；真正拿不到时才等待后续事件补判。
+        val entry = if (destIsUserDriven) classifyEntry(service, pkg, className)
+            else GuardDecision.EntryKind.LAUNCHER
+        val adScheme = isKnownAdScheme(pkg, className)
+        if (entry == GuardDecision.EntryKind.DEEPLINK) {
+            android.util.Log.d(
+                "AdSkip",
+                "guard deeplink dest=$pkg cls=$className adScheme=$adScheme resolving=$resolvingEntry"
+            )
         }
 
-        val ctx = GuardDecision.Context(
+        val ctx = saved?.copy(
+            destEntryIsDeeplink = entry == GuardDecision.EntryKind.DEEPLINK,
+            destEntry = entry,
+            destEntryIsAdScheme = adScheme,
+            // 冷却必须按「补判这一刻」重算：暂存的快照里它是旧值，
+            // 这两秒里若刚拦过别的跳转，不能拿旧值绕过冷却连按返回。
+            sinceLastBackMs = if (lastBackAt > 0L) now - lastBackAt else Long.MAX_VALUE
+        ) ?: GuardDecision.Context(
             destPkg = pkg,
             destChanged = changed,
             originPkg = origin,
@@ -468,12 +511,27 @@ object JumpGuard {
             userInputAgoMs = inputAgo,
             inputFullscreen = tap?.fullscreen == true,
             originAdSeenRecently = adSeen,
-            destEntryIsDeeplink = destEntryIsDeeplink,
+            destEntryIsDeeplink = entry == GuardDecision.EntryKind.DEEPLINK,
+            destEntry = entry,
+            destEntryIsAdScheme = adScheme,
             anyUserInputAgoMs = anyInputAgo,
-            anyUserInputFullscreen = tap?.fullscreen == true
+            anyUserInputFullscreen = tap?.fullscreen == true,
+            anyUserInputTrusted = anyInputTrusted
         )
 
         val verdict = GuardDecision.decide(ctx)
+
+        if (destIsUserDriven && entry == GuardDecision.EntryKind.UNKNOWN &&
+            ctx.originIsAdProne && !ctx.originIsUserDriven && !ctx.originIsShell
+        ) {
+            if (pendingEntry == null) {
+                SkipLog.add("入口暂未确认，等待 ${pkg.substringAfterLast('.')} 的真实页面")
+            }
+            pendingEntry = PendingEntry(ctx, pending?.createdAt ?: now)
+            android.util.Log.d("AdSkip", "guard entry-pending pkg=$pkg cls=$className")
+        } else if (entry != GuardDecision.EntryKind.UNKNOWN) {
+            pendingEntry = null
+        }
 
         // ---- 判定结束，把「来源」换成当前前台 App ----
         //
@@ -506,7 +564,8 @@ object JumpGuard {
             "guard ctx dest=$pkg origin=$origin dt=${dt} cold=$originColdSnapshot " +
                 "splash=${originWatchedSnapshot && !originSettledSnapshot} " +
                 "settled=$originSettledSnapshot watched=$originWatchedSnapshot " +
-                "adfp=$adSeen input=$inputAgo tier=${verdict.tier} " +
+                "adfp=$adSeen input=$inputAgo anyInput=$anyInputAgo trusted=$anyInputTrusted " +
+                "entry=$entry adScheme=$adScheme tier=${verdict.tier} " +
                 "mode=${mode.name.lowercase()} -> ${verdict.action}"
         )
 

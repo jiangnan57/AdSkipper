@@ -222,6 +222,30 @@ object GuardDecision {
         return false
     }
 
+    /**
+     * 目的地入口。UNKNOWN 与 LAUNCHER 必须分开：前者只是暂时不知道，
+     * JumpGuard 会保留原始上下文，等真正的 Activity 事件到达后补判。
+     */
+    enum class EntryKind { LAUNCHER, DEEPLINK, UNKNOWN }
+
+    /** 把 PackageManager / 无障碍事件里的相对 Activity 类名统一成全名。 */
+    fun normalizeEntryClass(pkg: String, className: String): String = when {
+        className.startsWith(".") -> pkg + className
+        !className.contains(".") -> "$pkg.$className"
+        else -> className
+    }
+
+    /**
+     * 分享 / 转发类入口：明确的用户动作，永远不当广告 deeplink。
+     *
+     * 微信收到分享走 ShareTransparentActivity / ShareToTimeLineUI 这类
+     * 透明中转页，名字里带 share/sendto/forward。放在纯逻辑里是为了能单测。
+     */
+    private val SHARE_ENTRY = Regex("(?i)share|sendto|forward")
+
+    fun isShareEntryClass(className: String): Boolean =
+        SHARE_ENTRY.containsMatchIn(className)
+
     /** 动作 */
     enum class Action {
         /** 该弹回去 */
@@ -446,6 +470,15 @@ object GuardDecision {
          */
         val destEntryIsDeeplink: Boolean = false,
 
+        /** 三态入口；旧调用只传 deeplink 布尔值时仍能正确映射。 */
+        val destEntry: EntryKind = if (destEntryIsDeeplink) EntryKind.DEEPLINK else EntryKind.LAUNCHER,
+
+        /**
+         * 是否是实测过的广告 scheme 入口。只给确有过无输入自动跳转证据的
+         * 入口使用，不能把所有非 launcher Activity 都视为广告。
+         */
+        val destEntryIsAdScheme: Boolean = false,
+
         /**
          * 距最近一次「用户在任何界面上的点击」过了多久（**不限包名**）。
          * 默认 [Long.MAX_VALUE] = 没有点击记录。
@@ -457,7 +490,13 @@ object GuardDecision {
         val anyUserInputAgoMs: Long = Long.MAX_VALUE,
 
         /** 上面那次点击是否几乎铺满屏幕（点击型广告热区，不算用户意图） */
-        val anyUserInputFullscreen: Boolean = false
+        val anyUserInputFullscreen: Boolean = false,
+
+        /**
+         * 那次点击是否来自桌面、通知栏、最近任务、分享面板等明确操作面。
+         * 任意普通 App 里的点击不能跨包替一次 deeplink 证明用户意图。
+         */
+        val anyUserInputTrusted: Boolean = false
     )
 
     /**
@@ -567,8 +606,11 @@ object GuardDecision {
         //    launcher Activity；当时距用户上一次点击已 24.9 秒，纯广告行为。
         //    以前这里一刀切放过，所以「每次进那个广告页就被拽去支付宝」。
         //    下面 ④' 负责真正拦这种，这里只把「deeplink 的那一类」放进判定链。
-        if (c.destIsUserDriven && !c.destEntryIsDeeplink) {
-            return keep("目的地是用户主动打开的 App")
+        if (c.destIsUserDriven && c.destEntry != EntryKind.DEEPLINK) {
+            return keep(
+                if (c.destEntry == EntryKind.UNKNOWN) "入口暂未确认，等待真实 Activity 补判"
+                else "目的地是用户主动打开的 App"
+            )
         }
 
         // ③ 没有来源就无从判断是「从哪跳过来的」，一律放过。
@@ -618,6 +660,11 @@ object GuardDecision {
             return keep("来源是用户主动操作的 App")
         }
 
+        // ④'' 所有回退路径共用冷却。deeplink 不能绕过它连按返回。
+        if (c.sinceLastBackMs < BACK_COOLDOWN_MS) {
+            return keep("冷却中（距上次回退 ${c.sinceLastBackMs}ms）")
+        }
+
         // ④' 走到这里的「用户主动 App」只剩 deeplink 拉起那一类（② 只放行了它）。
         //
         //   门控只认一条：来源必须是广告高发的真实 App（番茄/抖音/快手/头条……）。
@@ -626,17 +673,20 @@ object GuardDecision {
         //   时间窗一律不参与——用户可能已经读了十分钟才弹出广告页，
         //   dt=74s 不代表不是广告（见上面的实测）。
         if (c.destIsUserDriven) {
-            // 用户刚刚自己点过任何地方（分享面板选微信、点通知栏、小窗侧边栏……）
-            // → 这一次是用户意图，不是广告 deeplink。
-            // 必须看「任何包」的点击：分享/通知/小窗的点击都不落在来源包名下，
-            // 只认来源包会全部漏掉（v1.10.0 的误拦就是这么来的）。
-            if (!c.anyUserInputFullscreen &&
+            // 分享面板、通知栏、小窗/桌面等明确操作面的点击才算用户意图。
+            // 「任意 App 刚有点击」会把无关点击、甚至广告按钮点击当成放行证据。
+            if (c.anyUserInputTrusted && !c.anyUserInputFullscreen &&
                 c.anyUserInputAgoMs in 0..DEEPLINK_INPUT_WINDOW_MS
             ) {
-                return keep("用户 ${c.anyUserInputAgoMs}ms 前刚点过（deeplink 按用户意图放行）")
+                return keep("用户 ${c.anyUserInputAgoMs}ms 前在系统操作面主动点击")
             }
             if (!c.originIsAdProne) {
                 return keep("deeplink 唤起 ${c.destPkg}，但来源 ${c.originPkg} 不是广告高发 App")
+            }
+            // 普通非 launcher Activity 既可能是分享、支付、授权，也可能是广告。
+            // 没有当前广告页证据就不动；只有实测过的广告 scheme 才能跨时间窗拦截。
+            if (!c.destEntryIsAdScheme && !c.originAdSeenRecently && !c.originShowingSplash) {
+                return keep("非 launcher 入口，但没有当前广告页证据")
             }
             return back(
                 "广告 deeplink 唤起 ${c.destPkg}（来源 ${c.originPkg}，距上次点击 " +
@@ -682,10 +732,7 @@ object GuardDecision {
             return keep("超出时间窗 ${c.dtMs}ms > ${window}ms", window)
         }
 
-        // ⑨ 冷却：防止连按返回。
-        if (c.sinceLastBackMs < BACK_COOLDOWN_MS) {
-            return keep("冷却中（距上次回退 ${c.sinceLastBackMs}ms）", window)
-        }
+        // ⑨ 冷却已统一在 deeplink 分支之前执行，避免某条路径漏掉。
 
         // ⑩ 来源是否「像广告」——这一步才是真正的实质判断。
         val originOk = when {

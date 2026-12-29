@@ -625,6 +625,43 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 恢复动作的「代际令牌」。
+     *
+     * backOffLanding 的三级兜底都是延迟执行的：80ms / 400ms / 1.2s / 2.4s。
+     * 这期间用户完全可能已经自己切走（回了桌面、点开别的 App、或者返回
+     * 已经生效回到了来源）。旧实现只复核「前台是不是落地页」，但
+     * `activePackage()` 返回 null（转场中、系统暂时不给窗口）时仍然照按，
+     * 那一发返回/HOME 就可能砸在用户自己的界面上——这是「过多跳转」的
+     * 另一个来源。
+     *
+     * 现在双保险：
+     *   1. 每一级动手前必须**明确看到**前台还是落地页，null 一律不动手；
+     *   2. 前台一旦变成别的包，[noteRecoveryForeground] 立刻作废所有
+     *      还没执行的后续步骤（令牌 +1），连「复核通过但还没按下去」
+     *      的那一瞬间也覆盖到。
+     */
+    @Volatile
+    private var recoveryToken = 0
+
+    @Volatile
+    private var recoveryLandingPkg: String? = null
+
+    /**
+     * 前台变了就叫一次（JumpGuard.onForeground 入口）。
+     *
+     * 只要新前台不是正在处理的落地页，就作废全部未执行的恢复动作：
+     * 返回已经生效（回到来源）、用户自己切走、回了桌面，都属于这一类。
+     */
+    fun noteRecoveryForeground(pkg: String) {
+        val landing = recoveryLandingPkg ?: return
+        if (pkg != landing) {
+            recoveryToken++
+            recoveryLandingPkg = null
+            Log.i(TAG, "guard recovery-cancel fg=$pkg landing=$landing")
+        }
+    }
+
+    /**
      * 把用户从广告落地页弹回原 App。三级兜底，逐级加重：
      *
      *   第 1 级（400ms）：按一次返回。大多数 App 有效。
@@ -634,7 +671,9 @@ class SkipAccessibilityService : AccessibilityService() {
      *   第 3 级（2.8s）：拉不起来（后台启动 Activity 被 ROM 限制）就按 HOME，
      *       至少把用户从广告页带走，他再点一下原 App 就能回来。
      *
-     * 每一级都先确认「前台还是那个落地页」才动手，不会误伤用户自己的页面。
+     * 每一级都先确认「前台**明确**还是那个落地页」才动手：
+     * 取不到窗口（null）时一律不按——看不见就不动手，宁可漏拦一次，
+     * 也不把返回/HOME 砸在用户自己的界面上。
      *
      * **v1.3.4**：第 1 级原来是无条件按返回（旧代码里这一级根本没复核）。
      * 400ms 里用户完全可能已经切走了——比如广告落地页刚起来、用户手快
@@ -642,6 +681,9 @@ class SkipAccessibilityService : AccessibilityService() {
      * 「用户莫名其妙被弹回去」的第二类投诉就是这么来的。
      */
     fun backOffLanding(landingPkg: String, originPkg: String?) {
+        val token = ++recoveryToken
+        recoveryLandingPkg = landingPkg
+
         // ---- 第 0 级：80ms 快按（v1.4.0 R8）----
         //
         // 落地页刚出来时，返回键常常被它的欢迎页吃掉，所以要试不止一次。
@@ -651,11 +693,14 @@ class SkipAccessibilityService : AccessibilityService() {
         // null 说明还在转场，此时按返回很可能砸在**来源 App** 上（用户正在
         // 看的那一页就没了），交给 400ms 那级。
         main.postDelayed({
+            if (token != recoveryToken) return@postDelayed
             val h = scanHandler ?: return@postDelayed
-            h.post {
+            h.post check@{
+                if (token != recoveryToken) return@check
                 val cur = runCatching { activePackage() }.getOrNull()
-                if (cur != landingPkg) return@post
-                main.post {
+                if (cur != landingPkg) return@check
+                main.post act@{
+                    if (token != recoveryToken) return@act
                     val ok = runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
                         .getOrDefault(false)
                     Log.i(TAG, "guard back#0 pkg=$landingPkg ok=$ok")
@@ -664,18 +709,22 @@ class SkipAccessibilityService : AccessibilityService() {
         }, 80L)
 
         main.postDelayed({
+            if (token != recoveryToken) return@postDelayed
             val h = scanHandler ?: return@postDelayed
             // 读窗口必须在 scanHandler 上做，主线程读会死锁（见 poller 注释）
-            h.post {
+            h.post check@{
+                if (token != recoveryToken) return@check
                 val cur = runCatching { activePackage() }.getOrNull()
-                // cur == null 表示系统暂时没给窗口（落地页刚冷启动时很常见），
-                // 这时按返回是安全的——400ms 内用户几乎不可能刚好切走。
-                // 但如果前台明确是**别的**包，说明用户已经自己切走了，绝不能按。
-                if (cur != null && cur != landingPkg) {
+                // cur == null：系统暂时没给窗口（落地页刚冷启动、转场中）。
+                // 旧实现这时照按返回，赌「400ms 内用户不会切走」——赌错就是
+                // 一发返回砸在用户自己的页面上。现在看不见就不动手，
+                // 后面还有 1.2s 的拉回兜底，漏不掉真广告。
+                if (cur != landingPkg) {
                     Log.i(TAG, "guard back#1 skip pkg=$landingPkg cur=$cur")
-                    return@post
+                    return@check
                 }
-                main.post {
+                main.post act@{
+                    if (token != recoveryToken) return@act
                     val ok = runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
                         .getOrDefault(false)
                     Log.i(TAG, "guard back#1 pkg=$landingPkg ok=$ok")
@@ -684,26 +733,37 @@ class SkipAccessibilityService : AccessibilityService() {
         }, 400L)
 
         main.postDelayed({
+            if (token != recoveryToken) return@postDelayed
             val h = scanHandler ?: return@postDelayed
             // 读窗口必须在 scanHandler 上做，主线程读会死锁（见 poller 注释）
-            h.post {
+            h.post check@{
+                if (token != recoveryToken) return@check
                 val cur = runCatching { activePackage() }.getOrNull()
-                if (cur != landingPkg) return@post
-                main.post { guardRelaunch(landingPkg, originPkg) }
+                if (cur != landingPkg) return@check
+                main.post act@{
+                    if (token != recoveryToken) return@act
+                    guardRelaunch(landingPkg, originPkg, token)
+                }
             }
         }, 1_200L)
     }
 
     /** 第 2 级：把原 App 拉回前台；1.2 秒后仍是落地页就走第 3 级 */
-    private fun guardRelaunch(landingPkg: String, originPkg: String?) {
+    private fun guardRelaunch(landingPkg: String, originPkg: String?, token: Int) {
         val ok = originPkg != null && relaunch(originPkg)
         Log.i(TAG, "guard relaunch origin=$originPkg ok=$ok")
         main.postDelayed({
+            if (token != recoveryToken) return@postDelayed
             val h = scanHandler ?: return@postDelayed
-            h.post {
+            h.post check@{
+                if (token != recoveryToken) return@check
                 val still = runCatching { activePackage() }.getOrNull()
-                if (still != null && still != landingPkg) return@post
-                main.post {
+                // 同 back#1：取不到窗口就不按 HOME。relaunch 成功时前台已经
+                // 是来源 App，noteRecoveryForeground 会作废令牌，走不到这里；
+                // 真走到这里且 still == null，说明界面状态不明，不动手。
+                if (still != landingPkg) return@check
+                main.post act@{
+                    if (token != recoveryToken) return@act
                     val home = runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
                         .getOrDefault(false)
                     Log.i(TAG, "guard home fallback pkg=$landingPkg ok=$home")

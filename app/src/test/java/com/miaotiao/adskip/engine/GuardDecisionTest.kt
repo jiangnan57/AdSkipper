@@ -68,7 +68,10 @@ class GuardDecisionTest {
         adSeen: Boolean = false,
         deeplink: Boolean = false,
         anyInputAgoMs: Long = Long.MAX_VALUE,
-        anyInputFullscreen: Boolean = false
+        anyInputFullscreen: Boolean = false,
+        anyInputTrusted: Boolean = false,
+        adScheme: Boolean = false,
+        entry: GuardDecision.EntryKind? = null
     ): GuardDecision.Verdict = GuardDecision.decide(
         GuardDecision.Context(
             destPkg = dest,
@@ -93,8 +96,12 @@ class GuardDecisionTest {
             inputFullscreen = inputFullscreen,
             originAdSeenRecently = adSeen,
             destEntryIsDeeplink = deeplink,
+            destEntry = entry ?: if (deeplink) GuardDecision.EntryKind.DEEPLINK
+                else GuardDecision.EntryKind.LAUNCHER,
+            destEntryIsAdScheme = adScheme,
             anyUserInputAgoMs = anyInputAgoMs,
-            anyUserInputFullscreen = anyInputFullscreen
+            anyUserInputFullscreen = anyInputFullscreen,
+            anyUserInputTrusted = anyInputTrusted
         )
     )
 
@@ -1019,9 +1026,11 @@ class GuardDecisionTest {
     fun 番茄广告页deeplink拉起支付宝要拦() {
         // 读了很久（dt 74s）+ 已进正片（settled=true）+ 没开屏证据 ——
         // 旧逻辑的三道门全把它放过去，只有「入口是 scheme」这一条能认出来。
+        // adScheme=true：SchemeLauncherActivity 是有本机实测证据的广告入口。
         val v = judge(
             dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
-            dtMs = 74_728L, inputPkg = tomato, inputAgoMs = 24_910L, deeplink = true
+            dtMs = 74_728L, inputPkg = tomato, inputAgoMs = 24_910L,
+            deeplink = true, adScheme = true
         )
         assertEquals("广告 deeplink 唤起支付宝必须拦", GuardDecision.Action.BACK, v.action)
         assertEquals(GuardDecision.Tier.HIGH, v.tier)
@@ -1073,10 +1082,12 @@ class GuardDecisionTest {
 
     @Test
     fun 分享面板点微信两秒后到位不拦() {
-        // 最后一次点击不在来源包里（分享面板），但确实是用户动作
+        // 最后一次点击不在来源包里（分享面板/系统选择器），但确实是用户动作。
+        // trusted=true：点击来自系统操作面，不是某个普通 App 里的无关点击。
         val v = judge(
             dest = weixin, origin = bili, cold = true, settled = true, splash = false,
-            dtMs = 60_000L, inputPkg = null, anyInputAgoMs = 2_200L, deeplink = true
+            dtMs = 60_000L, inputPkg = null, anyInputAgoMs = 2_200L,
+            anyInputTrusted = true, deeplink = true
         )
         assertEquals(GuardDecision.Action.KEEP, v.action)
     }
@@ -1086,17 +1097,19 @@ class GuardDecisionTest {
         // 番茄广告页自动拉起支付宝：实测距上次点击 15 秒 / 522 秒
         val v = judge(
             dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
-            dtMs = 60_000L, anyInputAgoMs = 15_429L, deeplink = true
+            dtMs = 60_000L, anyInputAgoMs = 15_429L, anyInputTrusted = true,
+            deeplink = true, adScheme = true
         )
         assertEquals(GuardDecision.Action.BACK, v.action)
     }
 
     @Test
     fun 全屏点击不算用户意图仍拦() {
-        // 广告热区点击（铺满屏幕）不是用户主动动作
+        // 广告热区点击（铺满屏幕）不是用户主动动作，哪怕发生在系统操作面
         val v = judge(
             dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
-            dtMs = 60_000L, anyInputAgoMs = 800L, anyInputFullscreen = true, deeplink = true
+            dtMs = 60_000L, anyInputAgoMs = 800L, anyInputFullscreen = true,
+            anyInputTrusted = true, deeplink = true, adScheme = true
         )
         assertEquals(GuardDecision.Action.BACK, v.action)
     }
@@ -1105,13 +1118,155 @@ class GuardDecisionTest {
     fun 八秒边界内放行边界外拦() {
         val inside = judge(
             dest = alipay, origin = tomato, settled = true, splash = false,
-            dtMs = 60_000L, anyInputAgoMs = 8_000L, deeplink = true
+            dtMs = 60_000L, anyInputAgoMs = 8_000L, anyInputTrusted = true,
+            deeplink = true, adScheme = true
         )
         assertEquals(GuardDecision.Action.KEEP, inside.action)
         val outside = judge(
             dest = alipay, origin = tomato, settled = true, splash = false,
-            dtMs = 60_000L, anyInputAgoMs = 8_001L, deeplink = true
+            dtMs = 60_000L, anyInputAgoMs = 8_001L, anyInputTrusted = true,
+            deeplink = true, adScheme = true
         )
         assertEquals(GuardDecision.Action.BACK, outside.action)
+    }
+
+    // ================================================================
+    // 十五、v1.11.2 双向收紧：入口三态 + 广告证据门控 + 可信操作面
+    //
+    // 两个方向同时钉死：
+    //   · 正常跳转（分享/通知/小窗/支付/授权）不许误拦；
+    //   · 无输入的广告自动拉起不许漏拦。
+    // ================================================================
+
+    @Test
+    fun 入口未知时先放行等待补判() {
+        // 首帧是 FrameLayout / 微信 dialog 这类非 Activity 窗口：
+        // 不能当成 deeplink 拦，也不能当成 launcher 永久放行，
+        // 判定给 KEEP，JumpGuard 保留上下文等真实 Activity 补判。
+        val v = judge(
+            dest = weixin, origin = tomato, cold = true, settled = false, splash = true,
+            dtMs = 2_000L, entry = GuardDecision.EntryKind.UNKNOWN
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+        assertTrue("原因要说明在等补判", v.reason.contains("补判"))
+    }
+
+    @Test
+    fun 普通非launcher入口没有广告证据不拦() {
+        // 番茄里点「提现」走支付宝授权页、点「客服」走 scheme：
+        // 入口确实不是 launcher，但没有任何当前广告证据 —— 宁可放过。
+        // 这是 v1.10.0「过敏」的根因：把所有非 launcher 入口都当广告。
+        val v = judge(
+            dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
+            dtMs = 60_000L, deeplink = true, adScheme = false
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+        assertTrue(v.reason.contains("没有当前广告页证据"))
+    }
+
+    @Test
+    fun 普通deeplink但有广告指纹要拦() {
+        // 入口不是实测过的广告 scheme，但 8 秒内刚在来源里扫到广告指纹：
+        // 有正面证据，照拦。
+        val v = judge(
+            dest = alipay, origin = tomato, settled = true, splash = false,
+            dtMs = 60_000L, deeplink = true, adSeen = true
+        )
+        assertEquals(GuardDecision.Action.BACK, v.action)
+        assertEquals(GuardDecision.Tier.HIGH, v.tier)
+    }
+
+    @Test
+    fun 普通deeplink但来源仍在开屏期要拦() {
+        val v = judge(
+            dest = alipay, origin = tomato, cold = true, settled = false, splash = true,
+            dtMs = 3_000L, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.BACK, v.action)
+    }
+
+    @Test
+    fun 通知栏点微信即使入口是scheme也放行() {
+        // 通知栏点击的包名是 systemui（可信操作面），8 秒内到位 → 用户意图。
+        // 哪怕入口分类成了 deeplink、来源是广告高发 App，也不许拦。
+        val v = judge(
+            dest = weixin, origin = tomato, cold = true, settled = true, splash = false,
+            dtMs = 60_000L, anyInputAgoMs = 1_500L, anyInputTrusted = true,
+            deeplink = true, adScheme = true
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 普通App里的无关点击不能替广告开路() {
+        // v1.11.1 的 8 秒窗口认「任何包的点击」：用户在别的 App 里点了一下，
+        // 紧接着番茄广告自动拉起支付宝，那次无关点击不能当放行证据。
+        // trusted=false（点击发生在普通 App 里）→ 仍然拦。
+        val v = judge(
+            dest = alipay, origin = tomato, settled = true, splash = false,
+            dtMs = 60_000L, anyInputAgoMs = 900L, anyInputTrusted = false,
+            deeplink = true, adScheme = true
+        )
+        assertEquals(GuardDecision.Action.BACK, v.action)
+    }
+
+    @Test
+    fun deeplink拦截也要遵守冷却() {
+        // 任何回退路径都不能绕过 3 秒冷却，否则广告连续拉起时会被连按返回。
+        val v = judge(
+            dest = alipay, origin = tomato, settled = true, splash = false,
+            dtMs = 60_000L, deeplink = true, adScheme = true,
+            sinceLastBackMs = 1_000L
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+        assertTrue(v.reason.contains("冷却"))
+    }
+
+    @Test
+    fun 已知广告scheme但来源不是广告高发App不拦() {
+        val v = judge(
+            dest = alipay, origin = wakeup, settled = true, splash = false,
+            dtMs = 3_000L, deeplink = true, adScheme = true
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 已知广告scheme但来源是微信不拦() {
+        // 微信里点链接拉起支付宝是用户自己点的，双向豁免优先。
+        val v = judge(
+            dest = alipay, origin = weixin, settled = true, splash = false,
+            dtMs = 3_000L, deeplink = true, adScheme = true
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 类名规范化覆盖三种形态() {
+        assertEquals(
+            "com.tencent.mm.ui.LauncherUI",
+            GuardDecision.normalizeEntryClass("com.tencent.mm", ".ui.LauncherUI")
+        )
+        assertEquals(
+            "com.tencent.mm.MainActivity",
+            GuardDecision.normalizeEntryClass("com.tencent.mm", "MainActivity")
+        )
+        assertEquals(
+            "com.alipay.mobile.quinox.SchemeLauncherActivity",
+            GuardDecision.normalizeEntryClass(
+                "com.eg.android.AlipayGphone",
+                "com.alipay.mobile.quinox.SchemeLauncherActivity"
+            )
+        )
+    }
+
+    @Test
+    fun 分享转发入口永远不算广告deeplink() {
+        assertTrue(GuardDecision.isShareEntryClass("com.tencent.mm.ui.tools.ShareToTimeLineUI"))
+        assertTrue(GuardDecision.isShareEntryClass("com.tencent.mm.plugin.base.stub.SendToUI"))
+        assertTrue(GuardDecision.isShareEntryClass("com.example.ForwardActivity"))
+        // 广告 scheme 入口和 launcher 入口都不能被分享名单误认
+        assertFalse(GuardDecision.isShareEntryClass("com.alipay.mobile.quinox.SchemeLauncherActivity"))
+        assertFalse(GuardDecision.isShareEntryClass("com.tencent.mm.ui.LauncherUI"))
     }
 }
