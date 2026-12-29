@@ -193,6 +193,14 @@ object JumpGuard {
     private var cachedList: List<String> = emptyList()
 
     /**
+     * 分享 / 转发类入口（不当作广告 deeplink 拦）。
+     *
+     * 微信收到分享时走的是 ShareTransparentActivity 这类透明中转页，
+     * 从名字到行为和广告 scheme 无关。
+     */
+    private val SHARE_ENTRY = Regex("(?i)share|sendto|forward")
+
+    /**
      * 这次进目标 App，走的是不是「非 launcher 入口」（deeplink / scheme）。
      *
      * 桌面点图标、任务列表点回来 → launcher Activity；
@@ -200,19 +208,30 @@ object JumpGuard {
      * → 另一个入口 Activity（支付宝实测是
      * `com.alipay.mobile.quinox.SchemeLauncherActivity`）。
      *
-     * 拿不到 launcher class（个别 ROM 的包管理器问题）时返回 false = 不知道，
-     * 不能凭「猜不出来」去拦。
+     * 三条否决（v1.10.1，误拦修复）：
+     * 1. className 未必是 Activity：弹窗、悬浮窗也会发 WINDOW_STATE_CHANGED，
+     *    类名是 `android.widget.FrameLayout`、`com.tencent.mm.ui.widget.dialog.u3`
+     *    这种（真机日志实测）。必须真的是这个包里登记过的 Activity 才算。
+     * 2. 分享 / 转发类入口不算。
+     * 3. 拿不到 launcher class 时返回 false = 不知道，不能凭「猜不出来」去拦。
      */
     private fun isNonLauncherEntry(
         service: SkipAccessibilityService,
         pkg: String,
         cls: String
     ): Boolean = runCatching {
+        val full = if (cls.startsWith(".")) pkg + cls else cls
+        // 类名里的 Java 包不一定等于应用包名（支付宝的入口在 com.alipay.mobile.quinox 下），
+        // 所以不能按前缀过滤；「是不是 Activity」交给 PackageManager 判断。
+        if (SHARE_ENTRY.containsMatchIn(full)) return false
         val launch = service.packageManager.getLaunchIntentForPackage(pkg)
             ?.component?.className ?: return false
-        if (launch == cls) return false
+        if (launch == full) return false
         // 部分 ROM 给的是相对类名（`.MainActivity`），两端对齐再比
-        if (launch.endsWith(cls) || cls.endsWith(launch)) return false
+        if (launch.endsWith(full) || full.endsWith(launch)) return false
+        // 必须真的是这个包里登记过的 Activity；对话框/View 的类名
+        // （android.widget.FrameLayout、com.tencent.mm.ui.widget.dialog.u3）在这里就断了
+        service.packageManager.getActivityInfo(android.content.ComponentName(pkg, full), 0)
         true
     }.getOrDefault(false)
 
@@ -412,6 +431,10 @@ object JumpGuard {
         }
         val adSeen = origin != null && adSeenPkg == origin && now - adSeenAt <= AD_SEEN_TTL_MS
 
+        // 「用户刚刚在任何地方点过」：分享面板、通知栏、小窗侧边栏的点击
+        // 都不落在来源包名下，deeplink 判定必须看这一条（v1.10.1 误拦修复）
+        val anyInputAgo = if (tap != null) (now - tap.at).coerceAtLeast(0L) else Long.MAX_VALUE
+
         // 目的地是不是被 deeplink / scheme 拉起来的（而不是用户点图标）。
         // 只对「用户主动打开的 App」算：它们是唯一会被 ② 一刀切放过的目的地，
         // 而广告恰好最爱用 scheme 把它们拉起来（实测 番茄广告页 →
@@ -445,7 +468,9 @@ object JumpGuard {
             userInputAgoMs = inputAgo,
             inputFullscreen = tap?.fullscreen == true,
             originAdSeenRecently = adSeen,
-            destEntryIsDeeplink = destEntryIsDeeplink
+            destEntryIsDeeplink = destEntryIsDeeplink,
+            anyUserInputAgoMs = anyInputAgo,
+            anyUserInputFullscreen = tap?.fullscreen == true
         )
 
         val verdict = GuardDecision.decide(ctx)

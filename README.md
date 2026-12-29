@@ -1,7 +1,7 @@
 # 秒跳 · AdSkipper
 
 > 一个基于 Android 无障碍服务的开屏广告跳过工具，纯本地规则匹配，不上传任何屏幕内容。
-> 当前版本 **v1.11.0**（versionCode 32） · minSdk 26 / targetSdk 34 · Kotlin + XML 布局 · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.11.1**（versionCode 33） · minSdk 26 / targetSdk 34 · Kotlin + XML 布局 · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ---
 

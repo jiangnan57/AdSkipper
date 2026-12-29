@@ -40,6 +40,7 @@ class GuardDecisionTest {
     private val kuaishou = "com.smile.gifmaker"
     private val xhs = "com.xingin.xhs"
     private val weixin = "com.tencent.mm"
+    private val bili = "tv.danmaku.bili" // 哔哩哔哩
     private val chrome = "com.android.chrome"
     private val miStore = "com.xiaomi.market"
     private val wakeup = "com.papaya.wakeup" // 课程表，不在任何名单里
@@ -65,7 +66,9 @@ class GuardDecisionTest {
         inputAgoMs: Long = Long.MAX_VALUE,
         inputFullscreen: Boolean = false,
         adSeen: Boolean = false,
-        deeplink: Boolean = false
+        deeplink: Boolean = false,
+        anyInputAgoMs: Long = Long.MAX_VALUE,
+        anyInputFullscreen: Boolean = false
     ): GuardDecision.Verdict = GuardDecision.decide(
         GuardDecision.Context(
             destPkg = dest,
@@ -89,7 +92,9 @@ class GuardDecisionTest {
             userInputAgoMs = inputAgoMs,
             inputFullscreen = inputFullscreen,
             originAdSeenRecently = adSeen,
-            destEntryIsDeeplink = deeplink
+            destEntryIsDeeplink = deeplink,
+            anyUserInputAgoMs = anyInputAgoMs,
+            anyUserInputFullscreen = anyInputFullscreen
         )
     )
 
@@ -1058,5 +1063,55 @@ class GuardDecisionTest {
         // NFC 碰一碰/负一屏走 scheme 唤起支付宝，来源是桌面或负一屏
         val v = judge(dest = alipay, origin = null, dtMs = 3_000L, deeplink = true)
         assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+    // ================================================================
+    // 十四、v1.10.1 误拦修复：用户刚自己点过就不当广告 deeplink
+    //
+    // 实测（2026-12-29）：B站分享到微信（点击后 1.8~3.3 秒到位）、
+    // 通知栏点微信、小窗点微信，全被 v1.10.0 的 deeplink 规则当广告拦回去。
+    // ================================================================
+
+    @Test
+    fun 分享面板点微信两秒后到位不拦() {
+        // 最后一次点击不在来源包里（分享面板），但确实是用户动作
+        val v = judge(
+            dest = weixin, origin = bili, cold = true, settled = true, splash = false,
+            dtMs = 60_000L, inputPkg = null, anyInputAgoMs = 2_200L, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.KEEP, v.action)
+    }
+
+    @Test
+    fun 任何地方点过超过八秒仍拦真广告() {
+        // 番茄广告页自动拉起支付宝：实测距上次点击 15 秒 / 522 秒
+        val v = judge(
+            dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
+            dtMs = 60_000L, anyInputAgoMs = 15_429L, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.BACK, v.action)
+    }
+
+    @Test
+    fun 全屏点击不算用户意图仍拦() {
+        // 广告热区点击（铺满屏幕）不是用户主动动作
+        val v = judge(
+            dest = alipay, origin = tomato, cold = true, settled = true, splash = false,
+            dtMs = 60_000L, anyInputAgoMs = 800L, anyInputFullscreen = true, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.BACK, v.action)
+    }
+
+    @Test
+    fun 八秒边界内放行边界外拦() {
+        val inside = judge(
+            dest = alipay, origin = tomato, settled = true, splash = false,
+            dtMs = 60_000L, anyInputAgoMs = 8_000L, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.KEEP, inside.action)
+        val outside = judge(
+            dest = alipay, origin = tomato, settled = true, splash = false,
+            dtMs = 60_000L, anyInputAgoMs = 8_001L, deeplink = true
+        )
+        assertEquals(GuardDecision.Action.BACK, outside.action)
     }
 }

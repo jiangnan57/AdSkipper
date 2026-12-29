@@ -102,6 +102,16 @@ object GuardDecision {
     const val INPUT_WINDOW_MS = 1_500L
 
     /**
+     * 「用户刚刚自己点过」在 deeplink 判定里的有效期：8 秒。
+     *
+     * 1.5 秒只够「点一下 → 目标 App 冷启动」这一跳。分享、通知栏、小窗
+     * 侧边栏这些路径中间还夹着分享面板 / 通知栏 / 系统浮层的交互，
+     * 实测从最后一次点击到目标 App 到位要 1.8~3.3 秒（v1.10.0 误拦实测）。
+     * 广告页自动拉起支付宝那两次距上次点击是 15 秒和 522 秒，8 秒挡不到它。
+     */
+    const val DEEPLINK_INPUT_WINDOW_MS = 8_000L
+
+    /**
      * 是否把 `com.android.systemui` 的某些界面当成「用户切 App 的地方」。
      *
      * 关掉它就退回 v1.3.9 的行为（systemui 一律当透明层，什么都不做），
@@ -434,7 +444,20 @@ object GuardDecision {
          * （实测支付宝是 `com.alipay.mobile.quinox.SchemeLauncherActivity`）。
          * 拿不到类名（轮询路径）时一律 false = 不知道，不据此判定。
          */
-        val destEntryIsDeeplink: Boolean = false
+        val destEntryIsDeeplink: Boolean = false,
+
+        /**
+         * 距最近一次「用户在任何界面上的点击」过了多久（**不限包名**）。
+         * 默认 [Long.MAX_VALUE] = 没有点击记录。
+         *
+         * 和 [userInputAgoMs] 的区别：那个只认「刚才就算在来源包里」的点击，
+         * 分享面板、通知栏、小窗侧边栏的点击包名不是来源包，一律落不到。
+         * 这条专门给 deeplink 判定用（见 [decide] ④'）。
+         */
+        val anyUserInputAgoMs: Long = Long.MAX_VALUE,
+
+        /** 上面那次点击是否几乎铺满屏幕（点击型广告热区，不算用户意图） */
+        val anyUserInputFullscreen: Boolean = false
     )
 
     /**
@@ -603,6 +626,15 @@ object GuardDecision {
         //   时间窗一律不参与——用户可能已经读了十分钟才弹出广告页，
         //   dt=74s 不代表不是广告（见上面的实测）。
         if (c.destIsUserDriven) {
+            // 用户刚刚自己点过任何地方（分享面板选微信、点通知栏、小窗侧边栏……）
+            // → 这一次是用户意图，不是广告 deeplink。
+            // 必须看「任何包」的点击：分享/通知/小窗的点击都不落在来源包名下，
+            // 只认来源包会全部漏掉（v1.10.0 的误拦就是这么来的）。
+            if (!c.anyUserInputFullscreen &&
+                c.anyUserInputAgoMs in 0..DEEPLINK_INPUT_WINDOW_MS
+            ) {
+                return keep("用户 ${c.anyUserInputAgoMs}ms 前刚点过（deeplink 按用户意图放行）")
+            }
             if (!c.originIsAdProne) {
                 return keep("deeplink 唤起 ${c.destPkg}，但来源 ${c.originPkg} 不是广告高发 App")
             }
